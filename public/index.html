@@ -84,6 +84,10 @@
       <div class="glass why" id="whyBox" role="status" aria-live="polite"><div class="why-h"><span class="why-dot" id="whyDot"></span><b id="whyT">Stato del copytrading</b><span class="mu small" id="whyAt"></span></div><div class="why-x" id="whyX">—</div><div class="why-b" id="whyB"></div><div id="whyAct"></div></div>
       <div class="sec"><h3>Trader che segui</h3><button class="lnk" data-go="board" type="button">gestisci ›</button></div>
       <div id="homeFollowed"></div>
+      <div class="sec"><h3>Perché non ha copiato</h3><span class="mu small" id="skipMeta"></span></div>
+      <div class="glass feedbox" id="skipFeed"></div>
+      <div class="sec"><h3>Ultime azioni del copytrading</h3></div>
+      <div class="glass feedbox" id="copyEvents"></div>
       <div class="sec"><h3>Posizioni aperte</h3><button class="lnk" data-go="pos" type="button"><span id="homePosN"></span> tutte ›</button></div>
       <div class="hpos" id="homePos"></div>
       <div class="sec"><h3>Ultime copie</h3></div>
@@ -97,11 +101,12 @@
       <div class="board-hero glass">
         <div class="bh-t">
           <h2>Classifica trader</h2>
-          <p class="intro" id="boardIntro">Dati veri dalla classifica pubblica Pump.fun (settimana + mese). Phantom non pubblica una classifica di trader: non inventiamo numeri.</p>
+          <p class="intro" id="boardIntro">Dati veri: classifica pubblica Pump.fun (settimana + mese) e statistiche calcolate da noi sugli swap firmati da ogni wallet (RPC Solana gratuito). Phantom non pubblica una classifica di trader: non inventiamo numeri.</p>
         </div>
         <button class="btn ghost" type="button" id="boardRef">Aggiorna</button>
       </div>
       <div class="chips" id="boardChips">
+        <button type="button" class="chip" data-bf="sug">Consigliati</button>
         <button type="button" class="chip on" data-bf="ok">Idonei</button>
         <button type="button" class="chip" data-bf="all">Tutti</button>
         <button type="button" class="chip" data-bf="mine">Seguiti</button>

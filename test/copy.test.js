@@ -129,13 +129,13 @@ function mkCopyEngine(cfg = {}) {
 const quoteStub = (e) => async (i, o, amt) => (i === USDC ? { outAmount: String(Math.floor((Number(amt) / 1e6 / e.market.prices[M].usd) * 1e6)), priceImpactPct: '0.001' } : { outAmount: String(Math.floor((Number(amt) / 1e6) * e.market.prices[M].usd * 1e6)), priceImpactPct: '0' });
 const buy = { side: 'BUY', mint: M, qty: 1000, sig: 'sigBuy', t: Date.now() };
 
-test('copia: compra il 5% del capitale in SIM, marcata col trader, stop 20% / target 40%; il leader vende → usciamo; statistiche e cooldown', async () => {
+test('copia: compra il 5% del capitale in SIM, marcata col trader, stop 20% / target finale 150%; il leader vende → usciamo; statistiche e cooldown', async () => {
   const e = mkCopyEngine(); const real = jup.quote; jup.quote = quoteStub(e);
   try {
     await e.copy._onLeaderBuy(e.copy.followed()[0], buy, Date.now());
     assert.strictEqual(e.book.positions.length, 1); const p = e.book.positions[0];
     assert.strictEqual(p.copy.wallet, W); assert.strictEqual(p.bot, 'copy'); assert.strictEqual(p.lev, 1); assert.ok(!p.perp);
-    assert.ok(Math.abs(p.costBase - 50) < 0.01, `5% di 1000 (${p.costBase})`); assert.strictEqual(p.slPct, 20); assert.strictEqual(p.tpPct, 40);
+    assert.ok(Math.abs(p.costBase - 50) < 0.01, `5% di 1000 (${p.costBase})`); assert.strictEqual(p.slPct, 20); assert.strictEqual(p.tpPct, 150); assert.strictEqual(p.trailPct, 15);
     assert.strictEqual(e.copy.statsOf(W).copied, 1);
     await e.copy._onLeaderBuy(e.copy.followed()[0], buy, Date.now()); assert.strictEqual(e.book.positions.length, 1, 'mai due copie dello stesso token');
     e.market.prices[M] = { usd: 0.012, ts: Date.now() };

@@ -8,7 +8,7 @@ const { Engine } = require('../src/engine'); const { Keystore } = require('../sr
 
 test('config salvata dalla v15/v16: migrazione v17 → copytrading, margine max 20%, spot REALE spento, storico e limiti invariati', () => {
   const { cfg, changed } = C.migrateConfig({ cfgVersion: 15, edgeOn: true, riskPerTradePct: 2, spotLongs: false, maxTradePct: 60, leverage: 10, dailyLossPct: 15, pace: 'normale', mode: 'SIM', realSpot: false });
-  assert.strictEqual(cfg.cfgVersion, C.CFG_VERSION); assert.strictEqual(C.CFG_VERSION, 17); assert.strictEqual(changed, true);
+  assert.strictEqual(cfg.cfgVersion, C.CFG_VERSION); assert.strictEqual(C.CFG_VERSION, 18); assert.strictEqual(changed, true);
   assert.strictEqual(cfg.maxTradePct, 20); assert.ok(!('edgeOn' in cfg)); assert.strictEqual(cfg.trendOn, false); assert.strictEqual(cfg.riskPerTradePct, 1); assert.strictEqual(cfg.spotLongs, true); assert.strictEqual(cfg.copyPct, 5); assert.strictEqual(cfg.realSpot, false);
   assert.strictEqual(cfg.leverage, 10); assert.strictEqual(cfg.dailyLossPct, 15); assert.strictEqual(cfg.pace, 'normale'); assert.strictEqual(cfg.mode, 'SIM'); assert.strictEqual(cfg.realSpot, false);
   assert.strictEqual(C.migrateConfig(cfg).changed, false, 'una volta sola');

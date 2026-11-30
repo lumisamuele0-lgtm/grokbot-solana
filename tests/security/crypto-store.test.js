@@ -15,12 +15,12 @@ const mode = (f) => fs.statSync(f).mode & 0o777;
 
 test('andata e ritorno: i dati tornano identici e sul disco non c\'è nulla in chiaro', () => {
   const d = tmp(); const f = path.join(d, 'state.json');
-  const obj = { userWallet: 'SoLWaLLeT1111111111111111111111111111111111', positions: [{ id: 'p1', amount: 12.5 }], note: 'segretissimo àèì 🐸' };
+  const obj = { userWallet: 'SoLWaLLeT1111111111111111111111111111111111', positions: [{ id: 'pos-segreta-1', amount: 12.5 }], note: 'segretissimo àèì 🐸' };
   store.writeJson(f, obj);
   assert.deepStrictEqual(store.readJson(f, null), obj);
   const raw = fs.readFileSync(f, 'utf8'); const env = JSON.parse(raw);
   assert.strictEqual(env.sbenc, 1); assert.strictEqual(env.alg, 'A256GCM+HS256'); assert.strictEqual(Buffer.from(env.iv, 'base64').length, 12); assert.strictEqual(Buffer.from(env.tag, 'base64').length, 16); assert.strictEqual(Buffer.from(env.mac, 'base64').length, 32);
-  for (const s of ['SoLWaLLeT', 'segretissimo', 'positions', 'p1']) assert.ok(!raw.includes(s), `in chiaro: ${s}`);
+  for (const s of ['SoLWaLLeT', 'segretissimo', 'positions', 'pos-segreta-1']) assert.ok(!raw.includes(s), `in chiaro: ${s}`);
   const env2 = JSON.parse((store.writeJson(f, obj), fs.readFileSync(f, 'utf8'))); assert.notStrictEqual(env2.iv, env.iv, 'IV nuovo a ogni scrittura');
   assert.strictEqual(mode(f), 0o600); assert.strictEqual(mode(path.join(d, store.KEY_FILE)), 0o600);
   assert.ok(!fs.readdirSync(d).some((x) => x.endsWith('.tmp')), 'nessun file temporaneo rimasto');

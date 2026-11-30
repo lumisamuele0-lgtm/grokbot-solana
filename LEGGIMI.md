@@ -251,6 +251,24 @@ Dalla v32 il bot **non usa più TREND 2–4H né la sala operativa a consenso** 
 
 **Limiti onesti**: copiamo con qualche secondo di ritardo (controllo ogni 20 s + conferma), quindi prezzo d'ingresso e slippage sono peggiori di quelli del trader; i memecoin sono molto volatili; la classifica mostra il passato, non garantisce il futuro. **Nessun guadagno è garantito.**
 
+### 9g. Copytrading migliorato (dalla cache v34)
+
+**Statistiche calcolate da noi** (non copiate dalla classifica): per ogni trader della classifica e per quelli che segui leggiamo con calma, dal RPC Solana gratuito (publicnode, poi il tuo RPC, poi api.mainnet-beta), le sue ultime transazioni **firmate da lui** (quelle che citano soltanto il wallet non contano), ricostruiamo i trade chiusi e calcoliamo: win rate (con almeno 3 trade chiusi, sempre con il numero di trade), tenuta mediana, taglia mediana in SOL, % dell'utile che viene dal trade migliore (colpo fortunato), giorni in utile, % di acquisti nei primi 60 secondi di vita del token (sniper, età da DexScreener) e acquisti multipli nello stesso blocco (bundle), ore dall'ultimo swap. Cache di 3 ore, al massimo 3-4 wallet ogni 4 minuti. La finestra è quella recente (da poche ore a qualche giorno, secondo quanto è attivo il wallet) ed è scritta sulla scheda.
+
+**Punteggio 0–100**: win rate 30, profit factor 25, utile non concentrato in un solo trade 20, giorni in utile 15, attività 10; penalità per sniper, bundle, inattività e perdita. La classifica è ordinata per punteggio, i primi 3 idonei sopra il minimo sono **Consigliati**.
+
+**Filtri nuovi**: escluso chi è inattivo da più di 48 h (o non ha swap firmati), chi tiene i token meno di 1 minuto (mediana: bot, non copiabile), chi fa più del 60% dell'utile con un solo trade, chi compra spesso nei primi 60 s di vita del token (> 40%), chi ha win rate calcolato < 45% o è in perdita nella finestra.
+
+**Cambio automatico (solo SIMULAZIONE, acceso di default)**: un trader seguito che peggiora (filtro non superato, punteggio molto basso, fuori classifica da 24 h) viene sostituito dal miglior consigliato non seguito. Mai prima di 6 ore da quando lo segui, mai con sue copie aperte, al massimo uno per giro; in REALE solo consigli. Si spegne in Impostazioni.
+
+**Copie più veloci**: websocket `logsSubscribe` sul RPC pubblico (avviso immediato) + controllo ogni 10 s che legge solo le firme nuove dopo l'ultima vista (`until`). Le transazioni versione 1 sono lette correttamente (prima no: era il motivo per cui nessuna copia partiva). Non copiamo se il prezzo è già salito più del 15% sopra il prezzo pagato dal trader o se l'acquisto è più vecchio di 120 s.
+
+**Uscite delle copie**: stop −20%; a +30% vendiamo il 50% e sul resto c'è un trailing stop del 15% dal massimo; target finale +150%; token fermo (6 h entro ±10%) → chiusura; quando il trader vende usciamo nella stessa proporzione (vende il 40% → vendiamo il 40%; ≥ 90% → tutto).
+
+**Trader seguito ma escluso** dalle sue statistiche (sniper, bot velocissimo, colpo fortunato): i suoi acquisti non vengono copiati e la Home lo segnala con ⚠. **Perché non ha copiato**: in Home ogni acquisto di un trader seguito che non copiamo compare con il motivo.
+
+**Prova locale**: `node tools/copy-replay/replay.js [wallet]` prende l'ultimo acquisto vero di un trader e lo fa passare per tutto il percorso in SIMULAZIONE (DexScreener, controlli anti-truffa, quote Jupiter reali, uscita proporzionale).
+
 ## 10. Limiti e rischi (onesti)
 
 - **Nessun profitto garantito.** Le strategie con indicatori tecnici perdono spesso, soprattutto nei mercati laterali. Commissioni e slippage pesano sulle operazioni piccole. In simulazione le prime operazioni di prova sono state sia in guadagno sia in perdita.

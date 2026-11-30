@@ -173,12 +173,15 @@ class Engine extends EventEmitter {
     // copytrading: classifica anche a bot in pausa; i swap si copiano solo con «Avvia»
     setTimeout(() => this.copy.refreshBoard().catch((e) => this.log('CLASSIFICA', e.message, 'warn')), 1500);
     every(10 * 60000, () => this.copy.refreshBoard().catch((e) => this.log('CLASSIFICA', e.message, 'warn')));
+    // statistiche calcolate dei trader (RPC gratuito, poche alla volta) e websocket per i seguiti
+    if (process.env.NO_COPY_SCORE !== '1') { setTimeout(() => this.copy.scoreRound(4).catch(() => {}), 20000); every(4 * 60000, () => this.copy.scoreRound(3).catch(() => {})); }
+    if (process.env.NO_COPY_WS !== '1') setTimeout(() => this.copy.wsStart(), 3000);
     if (process.env.BOT_WALLET_PASSWORD && this.ks.exists()) {
       try { this.ks.unlock(process.env.BOT_WALLET_PASSWORD); this.log('SISTEMA', 'Portafoglio del bot sbloccato da variabile d\'ambiente'); } catch (e) { this.log('SISTEMA', `Sblocco automatico fallito: ${e.message}`, 'error'); }
     }
     if (process.env.BOT_AUTOSTART === '1') { this.cfg.trading = true; this.log('SISTEMA', 'Avvio automatico del trading (BOT_AUTOSTART=1)'); }
   }
-  stop() { this.timers.forEach(clearInterval); clearTimeout(this.loopTimer); clearTimeout(this.scanTimer); this.cfgWriter.flush(); this.stWriter.flush(); this.kbWriter.flush(); this.research.stop(); this.mentor.flush(); this.mind.flush(); }
+  stop() { this.timers.forEach(clearInterval); clearTimeout(this.loopTimer); clearTimeout(this.scanTimer); this.cfgWriter.flush(); this.stWriter.flush(); this.kbWriter.flush(); this.research.stop(); this.mentor.flush(); this.mind.flush(); if (this.copy) this.copy.wsStop(); }
   async cycleLoop() {
     try { await this.cycle(); } catch (e) { this.log('SISTEMA', `Errore ciclo: ${e.message}`, 'error'); }
     const sec = this.cfg.cycleSec;
@@ -695,11 +698,15 @@ class Engine extends EventEmitter {
         if (k >= 0.8) { await this.closeShort(p, 1, `Vicino alla liquidazione (${(((px - p.entryPrice) / p.entryPrice) * 100).toFixed(2)}%)`); continue; }
       }
       { const mv = ((p.side === 'SHORT' ? -1 : 1) * (px - p.entryPrice) / p.entryPrice) * 100; p.mfe = Math.max(p.mfe || 0, mv); p.mae = Math.min(p.mae || 0, mv); } // per il post-mortem
-      const r = S.exitPlan(p, px, now, this.cfg, this.exitCtx(p));
+      const r = p.copy ? this.copy.exitPlan(p, px, now) : S.exitPlan(p, px, now, this.cfg, this.exitCtx(p));
       lines.push(`$${p.symbol}${p.side === 'SHORT' ? '▼' : ''}${isPerp(p) ? ' ' + p.lev + 'x' : ''} ${r.change != null ? (r.change >= 0 ? '+' : '') + r.change.toFixed(2) + '%' : ''}`);
       for (const ev of r.events || []) this.onTrail(p, ev);
       if (r.action === 'close') await this.sellPosition(p, 1, r.reason);
-      else if (r.action === 'partial') await this.sellPosition(p, r.frac, r.reason, null, r.stage);
+      else if (r.action === 'partial') {
+        const fc = p.failCount || 0;
+        await this.sellPosition(p, r.frac, r.reason, null, r.stage);
+        if (p.copy && r.stage === 'c1' && (p.failCount || 0) === fc) p.copyTp1 = true; // presa parziale della copia fatta (o saltata perché troppo piccola)
+      }
     }
     this.actx = null;
     if (lines.length) this.agent('SORVEGLIANZA', `pattuglio ${b.positions.length} posizioni: ${lines.join(' · ')}`, 'patrol');

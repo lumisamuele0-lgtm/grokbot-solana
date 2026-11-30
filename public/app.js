@@ -741,6 +741,7 @@
 
   function copyOf(s) { return (s && s.copy) || { board: [], followed: [], dash: {}, why: null, sources: {}, rules: {} }; }
   function wrTxt(v) { return v == null ? 'n/d' : nf(v, 0) + '%'; }
+  function holdTxt(m) { if (m == null) return 'n/d'; if (m < 1) return '< 1 min'; if (m < 120) return nf(m, 0) + ' min'; if (m < 2880) return nf(m / 60, 1) + ' h'; return nf(m / 1440, 1) + ' g'; }
   function pnlSolTxt(v) { if (v == null) return 'n/d'; const a = Math.abs(v); const s = (v >= 0 ? '+' : '−') + nf(a, a >= 10 ? 2 : 3); return s + ' SOL'; }
 
   function renderDash(s) {
@@ -768,8 +769,22 @@
       const rows = (c.followed || []);
       fol.innerHTML = rows.length ? rows.map((f) => {
         const st = f.stats || {}; const pnl = st.pnl || 0;
-        return `<div class="glass fmini"><div><b>${esc(f.username || f.short)}</b><div class="sub mono">${esc(f.short)} · ${st.copied || 0} copie</div></div><b class="${pnl >= 0 ? 'mint' : 'red'}">${(pnl>=0?'+':'')}${fmt(pnl)}</b></div>`;
+        const tr = f.trader; const meta = tr ? `score ${tr.score == null ? '–' : tr.score} · win ${tr.winRate == null ? 'n/d' : nf(tr.winRate, 0) + '%'} · ultimo swap ${tr.inactiveH == null ? 'n/d' : tr.inactiveH < 1 ? '< 1 h fa' : nf(tr.inactiveH, 0) + ' h fa'}` : 'statistiche in calcolo';
+        return `<div class="glass fmini"><div><b>${esc(f.username || f.short)}${f.auto ? ' <i class="pill-sug">auto</i>' : ''}</b><div class="sub mono">${esc(f.short)} · ${st.copied || 0} copie</div><div class="sub">${esc(meta)}</div>${(() => { const row = (c.board || []).find((t) => t.wallet === f.wallet); return row && !row.eligible && row.why ? `<div class="fm-why">⚠ ${esc(row.why)}</div>` : ''; })()}</div><b class="${pnl >= 0 ? 'mint' : 'red'}">${(pnl>=0?'+':'')}${fmt(pnl)}</b></div>`;
       }).join('') : '<div class="empty">Nessun trader seguito. Apri la Classifica e premi «Segui» su chi supera i filtri.</div>';
+    }
+    const sk = $('#skipFeed');
+    if (sk) {
+      const xs = (c.skips || []).slice(0, 8);
+      if ($('#skipMeta')) $('#skipMeta').textContent = xs.length ? `ultimi ${xs.length}` : '';
+      sk.innerHTML = xs.length ? xs.map((x) => `<div class="fd-r"><span class="fd-t">${hhmm(x.t)}</span><div><b>${esc(x.symbol || '—')}</b> <span class="mu">di ${esc(x.user || '')}</span><div class="fd-x">${esc(x.reason)}</div></div></div>`).join('')
+        : '<div class="empty">Ancora nessun acquisto scartato. Quando un trader che segui compra e non copiamo, qui trovi il motivo (prezzo già salito, liquidità, token troppo nuovo, controlli anti-truffa, limiti).</div>';
+    }
+    const ev = $('#copyEvents');
+    if (ev) {
+      const xs = (c.events || []).slice(0, 8);
+      ev.innerHTML = xs.length ? xs.map((x) => `<div class="fd-r"><span class="fd-t">${hhmm(x.t)}</span><div class="fd-x ${x.kind === 'copy' ? 'mint' : ''}">${esc(x.text)}</div></div>`).join('')
+        : '<div class="empty">Copie, chiusure e cambi automatici di trader compariranno qui.</div>';
     }
     const hh = $('#homeHist');
     if (hh) {
@@ -791,23 +806,36 @@
       : `${(c.board||[]).length} trader in comune tra settimana e mese · ${ (c.board||[]).filter((t)=>t.eligible).length} superano i filtri · aggiornata alle ${when}`;
     let rows = c.board || [];
     if (boardFilter === 'ok') rows = rows.filter((t) => t.eligible);
+    if (boardFilter === 'sug') rows = rows.filter((t) => t.suggested);
     if (boardFilter === 'mine') rows = rows.filter((t) => t.followed);
     box.innerHTML = rows.length ? rows.map((t) => {
-      const wr = wrTxt(t.winRate);
-      return `<article class="glass tcard" data-w="${esc(t.wallet)}">
+      const st = t.stats; const wr = st && st.winRate != null ? `${nf(st.winRate, 0)}% <small>(${st.trades})</small>` : (st ? 'pochi dati' : 'in calcolo');
+      const sc = t.score; const scCls = sc == null ? 'na' : sc >= 65 ? 'hi' : sc >= 45 ? 'mid' : 'lo';
+      const stBox = st ? `<div class="tc-st"><div class="tc-sh">Calcolate da noi · ${st.swaps} swap firmati in ~${st.windowH == null ? '0' : nf(st.windowH, 0)} h${t.scoredAt ? ' · ' + hhmm(t.scoredAt) : ''}</div>
+          <div class="tc-g">
+            <div><span>Win rate</span><b>${wr}</b></div>
+            <div><span>Tenuta mediana</span><b>${holdTxt(st.medianHoldMin)}</b></div>
+            <div><span>Taglia mediana</span><b>${st.medianBuySol == null ? 'n/d' : nf(st.medianBuySol, st.medianBuySol >= 10 ? 1 : 2) + ' SOL'}</b></div>
+            <div><span>Trade migliore</span><b>${st.top1Pct == null ? 'n/d' : nf(st.top1Pct, 0) + '% utile'}</b></div>
+            <div><span>Giorni in utile</span><b>${st.activeDays ? st.greenDays + '/' + st.activeDays : 'n/d'}</b></div>
+            <div><span>Sniper · bundle</span><b>${st.sniperPct == null ? '–' : nf(st.sniperPct, 0) + '%'} · ${st.bundlePct == null ? '–' : nf(st.bundlePct, 0) + '%'}</b></div>
+          </div>${st.spamSigs > 500 ? '<div class="sub">molte transazioni spam sul wallet: dati parziali</div>' : ''}</div>`
+        : '<div class="tc-st"><div class="tc-sh">Statistiche calcolate: in arrivo (lette con calma dal RPC gratuito)</div></div>';
+      return `<article class="glass tcard${t.suggested ? ' sug' : ''}" data-w="${esc(t.wallet)}">
         <div class="tc-top">
           <div class="av">${esc((t.username || t.short || '?').slice(0, 2).toUpperCase())}</div>
-          <div class="sp"><div class="nm">${esc(t.username || t.short)}</div><div class="sub mono">${esc(t.short)}${t.verified ? ' · verificato' : ''}</div><div class="src">${esc(t.source || 'Pump.fun')} · mese + settimana</div></div>
+          <div class="sp"><div class="nm">${esc(t.username || t.short)}</div><div class="sub mono">${esc(t.short)}${t.verified ? ' · verificato' : ''}</div><div class="src">${t.suggested ? '<i class="pill-sug">★ Consigliato</i> ' : ''}${esc(t.source || 'Pump.fun')} · mese + settimana</div></div>
+          <div class="score ${scCls}" title="Punteggio calcolato 0–100"><b>${sc == null ? '–' : sc}</b><span>score</span></div>
           <button class="follow ${t.followed ? 'off' : ''}" type="button" data-follow="${esc(t.wallet)}" data-on="${t.followed ? '1' : '0'}">${t.followed ? 'Seguito' : 'Segui'}</button>
         </div>
         <div class="tc-g">
           <div><span>PnL mese</span><b class="${(t.pnlSol||0)>=0?'mint':'red'}">${pnlSolTxt(t.pnlSol)}</b></div>
           <div><span>Rendimento</span><b>${t.pnlPct == null ? 'n/d' : nf(t.pnlPct, 0) + '%'}</b></div>
-          <div><span>Win rate</span><b>${wr}</b></div>
           <div><span>Posizioni</span><b>${t.positions == null ? 'n/d' : t.positions}</b></div>
           <div><span>Settimana</span><b>${t.weeklyPositions == null ? 'n/d' : t.weeklyPositions}</b></div>
-          <div><span>Nostre copie</span><b>${t.our && t.our.copied ? t.our.copied : '0'}</b></div>
         </div>
+        ${stBox}
+        <div class="tc-foot"><span>Nostre copie: <b>${t.our && t.our.copied ? t.our.copied : 0}</b>${t.our && t.our.copied ? ` · ${t.our.pnl >= 0 ? '+' : ''}${nf(t.our.pnl || 0, 2)}` : ''}</span></div>
         ${t.why && !t.followed ? `<div class="why">${esc(t.why)}</div>` : ''}
       </article>`;
     }).join('') : '<div class="empty">Nessun trader da mostrare in questo filtro. Premi Aggiorna oppure allarga le soglie in Impostazioni.</div>';
@@ -818,20 +846,33 @@
     { k: 'minTrades', label: 'Posizioni minime nel mese', help: 'Pump.fun pubblica il numero di posizioni, non il conteggio esatto dei fill. Sotto questa soglia il risultato può essere fortuna su poche operazioni.' },
     { k: 'minPnlSol', label: 'PnL realizzato minimo (SOL / mese)', help: 'Utile realizzato nel mese, non il valore di posizioni ancora aperte.' },
     { k: 'minPnlPct', label: 'Rendimento minimo nel mese (%)', help: 'PnL rispetto a quanto ha speso in acquisti, come pubblicato da Pump.fun.' },
-    { k: 'minWinRate', label: 'Win rate minimo (%)', help: 'Applicato solo se abbiamo un win rate calcolato da noi. Pump.fun non lo pubblica: se vedi «n/d», questa soglia non scarta nessuno e non inventiamo il numero.' },
+    { k: 'minWinRate', label: 'Win rate minimo (%)', help: 'Calcolato da noi sugli swap firmati dal wallet (servono almeno 3 trade chiusi). Pump.fun non lo pubblica: con pochi dati resta «n/d» e non inventiamo il numero.' },
+    { k: 'maxTop1Pct', label: 'Colpo fortunato: max utile da un trade (%)', help: 'Escludiamo chi ha fatto più di questa parte dell\'utile con un solo trade.' },
+    { k: 'maxSniperPct', label: 'Sniper: max acquisti nei primi secondi (%)', help: 'Escludiamo chi compra spesso nei primi secondi di vita del token (primi blocchi): tipico dei bot sniper.' },
+    { k: 'sniperBuySec', label: 'Sniper: primi quanti secondi', help: 'Un acquisto entro questi secondi dalla nascita del token (età da DexScreener) conta come sniper.' },
+    { k: 'maxInactiveH', label: 'Inattivo dopo (ore senza swap)', help: 'Chi non fa swap firmati da più di queste ore non viene copiato né consigliato.' },
+    { k: 'minHoldMin', label: 'Tenuta minima (minuti, mediana)', help: 'Chi rivende in pochi secondi è quasi sempre un bot: con il nostro ritardo di qualche secondo non si riesce a copiarlo.' },
+    { k: 'minScore', label: 'Punteggio minimo per i consigli', help: 'Punteggio 0–100 calcolato da win rate, profit factor, giorni in utile, utile non concentrato in un solo trade e attività.' },
     { k: 'maxTradesPerDay', label: 'Max posizioni al giorno', help: 'Oltre questa media mensile il portafoglio è troppo frequente: spesso è un bot.' },
     { k: 'sniperMinAgeMin', label: 'Età minima del token (minuti)', help: 'Se «escludi gli sniper» è acceso, non copiamo token nati da meno di questi minuti (acquisti nei primi blocchi).' },
     { k: 'minLiqUsd', label: 'Liquidità minima del token ($)', help: 'Sotto questa soglia (predefinito 20.000 $) il token non viene copiato, anche se il trader lo compra.' },
     { k: 'copyPct', label: 'Dimensione di ogni copia (% del capitale)', help: 'Quanto del saldo usiamo per ogni operazione copiata. Valore piccolo di default; puoi alzarlo, con tetto al 20%.' },
     { k: 'maxOpen', label: 'Posizioni aperte massime', help: 'Quante copie possono stare aperte insieme.' },
     { k: 'slippageBps', label: 'Slippage massimo (punti base)', help: '100 = 1%. Se la quota Jupiter supera questo scostamento, la copia non parte.' },
-    { k: 'tpPct', label: 'Take profit (%)', help: 'Chiudiamo in utile a questo movimento, anche se il trader è ancora dentro.' },
+    { k: 'partialPct', label: 'Presa parziale a (+%)', help: 'Quando la copia guadagna questa percentuale vendiamo una parte (sotto) e lasciamo correre il resto.' },
+    { k: 'partialFrac', label: 'Quota venduta alla presa parziale (%)', help: 'Predefinito 50%: metà in tasca, metà resta aperta con il trailing stop.' },
+    { k: 'trailPct', label: 'Trailing stop sul resto (%)', help: 'Dopo la presa parziale, chiudiamo il resto se il prezzo scende di questa percentuale dal massimo raggiunto.' },
+    { k: 'tpPct', label: 'Target finale (%)', help: 'A questo guadagno chiudiamo tutto, anche se il trader è ancora dentro.' },
+    { k: 'deadHours', label: 'Token fermo: dopo quante ore', help: 'Se dopo queste ore il prezzo si è mosso poco (sotto), chiudiamo: il capitale torna libero per copie migliori.' },
+    { k: 'deadMovePct', label: 'Token fermo: movimento massimo (±%)', help: 'Movimento entro cui un token è considerato fermo.' },
+    { k: 'maxChasePct', label: 'Non inseguire oltre (+%)', help: 'Se il prezzo è già salito più di così sopra il prezzo pagato dal trader, non copiamo (arriveremmo tardi).' },
+    { k: 'maxLagSec', label: 'Ritardo massimo della copia (secondi)', help: 'Acquisti del trader più vecchi di così non vengono copiati.' },
     { k: 'slPct', label: 'Stop loss (%)', help: 'Chiudiamo in perdita a questo movimento, per limitare il danno di una copia sbagliata.' },
     { k: 'maxExposurePerTraderPct', label: 'Esposizione massima per trader (%)', help: 'Quanto del capitale può essere impegnato sulle copie di un singolo trader.' },
     { k: 'dropDrawdownPct', label: 'Togli il trader dopo un drawdown (%)', help: 'Se le nostre copie di quel trader perdono più di questa percentuale del capitale, smettiamo di seguirlo in automatico.' },
     { k: 'cooldownMin', label: 'Pausa dopo una chiusura (minuti)', help: 'Dopo che una copia si chiude, aspettiamo prima di ricomprare lo stesso token dallo stesso trader.' },
     { k: 'maxFollowed', label: 'Trader seguiti al massimo', help: 'Un numero basso aiuta a non inseguire troppi portafogli insieme.' },
-    { k: 'pollSec', label: 'Controllo nuovi swap (secondi)', help: 'Ogni quanti secondi chiediamo al RPC Solana se un trader seguito ha fatto un nuovo swap.' },
+    { k: 'pollSec', label: 'Controllo nuovi swap (secondi)', help: 'Il websocket del RPC pubblico ci avvisa subito di una transazione nuova; in più controlliamo ogni tanti secondi (leggiamo solo le firme nuove dopo l\'ultima vista).' },
     { k: 'dailyLossPct', label: 'Limite perdita giornaliera (%)', help: 'Oltre questa perdita (sul capitale di oggi) nessuna nuova copia fino a mezzanotte. Le posizioni aperte restano protette.' },
     { k: 'maxLossPct', label: 'Kill switch: perdita totale (%)', help: 'Oltre questa perdita dal capitale iniziale il bot vende tutto e si ferma, finché non lo riarmi tu.' },
   ];
@@ -841,7 +882,8 @@
     const c = s.cfg;
     const bools = [
       { k: 'excludeSnipers', label: 'Escludi gli sniper', help: 'Non copiamo token appena lanciati (primi minuti). Riduce i bundle e gli acquisti nei primi blocchi.' },
-      { k: 'exitWhenLeaderExits', label: 'Esci quando il trader vende', help: 'Se il trader che stiamo copiando vende lo stesso token, chiudiamo anche noi.' },
+      { k: 'exitWhenLeaderExits', label: 'Esci quando il trader vende', help: 'Se il trader vende lo stesso token usciamo nella stessa proporzione: vende il 40%, vendiamo il 40%; vende quasi tutto, chiudiamo.' },
+      { k: 'autoReplace', label: 'Cambio automatico dei trader (SIM)', help: 'In simulazione sostituiamo da soli un trader seguito che peggiora (inattivo, colpo fortunato, win rate basso, fuori classifica) con il miglior consigliato. Mai prima di 6 ore e mai con copie aperte. In REALE solo consigli.' },
     ];
     const bh = bools.map((r) => `<div class="copy-rule"><div class="cr-h"><span>${r.label}</span><button type="button" class="sw ${c[r.k] ? 'on' : ''}" data-cfgb="${r.k}" aria-pressed="${c[r.k]?'true':'false'}"></button></div><div class="cr-x">${r.help}</div></div>`).join('');
     const nh = RULE_HELP.map((r) => `<label class="copy-rule"><div class="cr-h"><span>${r.label}</span></div><div class="cr-x">${r.help}</div><input class="in" data-cfg="${r.k}" type="number" inputmode="decimal" step="any" value="${c[r.k] != null ? c[r.k] : ''}"></label>`).join('');

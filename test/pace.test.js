@@ -20,7 +20,7 @@ const vote = (id, dir, conf = 0.8) => ({ id, dir, conf, why: 'test' });
 
 test('Ritmo: preset, default Aggressivo e migrazione v14 (giro 5 s, cooldown 2 min, radar 30); rischio invariato', () => {
   assert.deepStrictEqual(Object.keys(C.PACE), ['prudente', 'normale', 'aggressivo']);
-  assert.strictEqual(C.DEFAULTS.pace, 'aggressivo'); assert.strictEqual(C.CFG_VERSION, 17);
+  assert.strictEqual(C.DEFAULTS.pace, 'aggressivo'); assert.strictEqual(C.CFG_VERSION, 18);
   const A = C.PACE.aggressivo; assert.deepStrictEqual([A.cycleSec, A.cooldownMin, A.maxEntries, A.perTrader, A.alpha, A.omega], [5, 2, 6, 4, [0.18, 2], [0.25, 2]]);
   const { cfg } = C.migrateConfig({ cfgVersion: 13, cycleSec: 10, cooldownMin: 5, maxWatch: 16, maxTradePct: 20, dailyLossPct: 15, maxLossPct: 20, leverage: 5 });
   assert.deepStrictEqual([cfg.pace, cfg.cycleSec, cfg.cooldownMin, cfg.maxWatch], ['aggressivo', 5, 2, 30]);

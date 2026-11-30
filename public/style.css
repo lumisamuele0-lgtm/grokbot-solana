@@ -469,3 +469,21 @@ code.tok{display:block;margin-top:6px;padding:10px;border-radius:10px;background
 .sw.on:before{transform:translateX(18px)}
 .fmini{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;margin-bottom:8px}
 .fmini b{font-size:15px}
+/* copytrading v2: punteggio, statistiche calcolate, feed «perché non ha copiato» */
+.tcard.sug{border-color:#2fe0a055;box-shadow:0 0 0 1px #2fe0a022 inset}
+.tcard .score{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;align-content:center;flex-shrink:0;border:2px solid var(--line2);line-height:1}
+.tcard .score b{font-size:16px;font-weight:800}.tcard .score span{font-size:8px;letter-spacing:1px;text-transform:uppercase;color:var(--mu)}
+.tcard .score.hi{border-color:#2fe0a0;color:#b6ffe4}.tcard .score.mid{border-color:#ffc48a;color:#ffe2c4}.tcard .score.lo{border-color:#ff6b81;color:#ffc2cc}
+.tcard .tc-top .sp{flex:1;min-width:0}
+.pill-sug{font-style:normal;background:#2fe0a022;color:#7dffc9;border-radius:999px;padding:1px 7px;font-size:10px;letter-spacing:.5px}
+.tc-st{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:6px}
+.tc-sh{font-size:11px;color:#9bb7ff;font-weight:700}
+.tc-g small{font-size:11px;color:var(--mu);font-weight:600}
+.tc-foot{font-size:12px;color:var(--mu)}
+.feedbox{padding:6px 14px}
+.fd-r{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);align-items:flex-start}
+.fd-r:last-child{border-bottom:0}
+.fd-t{font-size:12px;color:var(--mu);font-variant-numeric:tabular-nums;min-width:40px;padding-top:1px}
+.fd-x{font-size:13px;line-height:1.4;color:#e7ecf7}.fd-r .fd-x{margin-top:2px}
+.fm-why{font-size:12px;color:#ffc48a;margin-top:3px;line-height:1.35}
+.fmini>b{white-space:nowrap}
