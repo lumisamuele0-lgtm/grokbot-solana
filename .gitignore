@@ -19,3 +19,4 @@ data/
 .sb-datakey
 **/.sb-datakey*
 *.corrupt-*
+/push.json

@@ -3,7 +3,7 @@
 const test = require('node:test'); const assert = require('node:assert');
 const { boot, req, post, routes, login } = require('./helpers');
 
-const PUBLIC = new Set(['GET /api/research/status', 'GET /api/auth/status', 'POST /api/auth/login', 'POST /api/auth/setup', 'POST /api/auth/logout']);
+const PUBLIC = new Set(['GET /api/research/status', 'GET /api/auth/status', 'POST /api/auth/login', 'POST /api/auth/setup', 'POST /api/auth/logout', 'GET /api/push/public' /* chiave pubblica VAPID: non è un segreto */]);
 
 test('ogni rotta /api privata risponde 401 senza sessione, con token inventati o malformati', async () => {
   const s = await boot();

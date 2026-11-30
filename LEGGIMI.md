@@ -338,3 +338,17 @@ I trader seguiti comprano quasi sempre token **ancora sulla curva di Pump.fun** 
 - **Firme a «confirmed»** (~1 s dopo il blocco) invece di «finalized» (~13 s). Se una transazione è confermata ma non ancora leggibile, la rileggiamo dopo 1 s invece di perderla.
 - **Controlli in parallelo:** mercato (DexScreener + curva Pump.fun), autorità mint/freeze (in cache 30 min, senza aspettare RugCheck, che per le copie non conta) e quote Jupiter d'acquisto partono insieme; la quote viene riusata per l'ordine. Sulla curva Pump.fun standard non chiediamo la seconda quote «di vendita»: il programma ricompra sempre i token (i blocchi mint/freeze/Token-2022 restano). L'età del token si cerca solo se il filtro anti-sniper è acceso.
 - **Latenza misurata:** nel diario «copiato dopo N s: visto dopo X s, controlli ed esecuzione Y s» (dal blocco del trader alla nostra copia) e nella scheda «Cosa sta facendo adesso» la media delle ultime 30 copie. Ritardo massimo (120 s) e inseguimento del prezzo (15%) invariati.
+
+## 9k. Notifiche sul telefono (dalla cache v41)
+
+Il bot può mandarti una notifica quando **copia un trade** (es. «Copiato gar0u: ho comprato 0,05 SOL di $Huang (dopo 4 s)») e, se vuoi, quando **chiude una copia**, scatta lo **stop-loss** o fa una **presa di profitto**. Il titolo dice se è SIM o REALE. Usa il Web Push standard (gratis, nessun servizio a pagamento).
+
+**Su iPhone (iOS 16.4 o successivo):**
+1. Apri il bot in **Safari** → tocca **Condividi** → **Aggiungi alla schermata Home**.
+2. Apri **GrokBot dall'icona** sulla schermata Home (non da Safari) ed entra con il PIN.
+3. Nella Home, scheda «🔔 Notifiche sul telefono», tocca **Attiva notifiche** → **Consenti**.
+4. Tocca **Invia una prova**; con gli interruttori scegli quali avvisi ricevere (valgono per tutti i dispositivi iscritti).
+
+Se avevi risposto «Non consentire»: Impostazioni dell'iPhone → Notifiche → GrokBot → Consenti notifiche. Toccando una notifica si apre l'app.
+
+Sicurezza: le chiavi VAPID sono generate dal server alla prima accensione e stanno solo nell'archivio cifrato della cartella dati (`push.json`, mai in git). Iscrizione, preferenze e prova richiedono la sessione con PIN e il token CSRF come gli altri comandi; si accettano solo indirizzi dei servizi push ufficiali (Apple, Google, Mozilla, Microsoft), massimo 10 dispositivi, quelli scaduti si cancellano da soli.

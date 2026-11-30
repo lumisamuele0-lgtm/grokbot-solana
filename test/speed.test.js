@@ -137,3 +137,20 @@ test('websocket che non avvisa: se il controllo periodico trova una transazione 
   e2.copy._pollWallet = async () => 1; await e2.copy._pollStep(Date.now());
   assert.strictEqual(e2.copy.wsCovers(W, Date.now()), true);
 });
+
+test('notifica push alla copia: «Copiato <trader>: ho comprato … di $SIMBOLO (dopo N s)»', async () => {
+  const e = mk(); const real = jup.quote; const got = [];
+  e.on('notify', (m) => got.push({ k: m.kind, ...m }));
+  jup.quote = async (i, o, amt) => (i === USDC ? { inAmount: String(amt), outAmount: String(Math.floor((Number(amt) / 1e6 / 0.01) * 1e6)), priceImpactPct: '0.001' } : { outAmount: String(Math.floor((Number(amt) / 1e6) * 0.01 * 1e6)), priceImpactPct: '0.001' });
+  try {
+    e.copy.followed()[0].username = 'gar0u';
+    const p = await e.copy._onLeaderBuy(e.copy.followed()[0], { side: 'BUY', mint: M, qty: 1000, sig: 'n1', t: Date.now() - 4000 }, Date.now());
+    assert.ok(p);
+    assert.strictEqual(got.length, 1); assert.strictEqual(got[0].k, 'copy'); assert.match(got[0].title, /copia \(SIM\)/);
+    assert.match(got[0].body, /^Copiato gar0u: ho comprato 50,00 USDC di \$COPY \(dopo [4-6] s\)$/);
+    assert.ok(!('push' in e.st.copy.activity[0]), 'il diario non salva il messaggio push');
+    e.market.prices[M] = { usd: 0.012, ts: Date.now() };
+    await e.copy._onLeaderSell(e.copy.followed()[0], { side: 'SELL', mint: M }, Date.now());
+    const c = got.find((x) => x.k === 'close'); assert.ok(c, 'notifica di chiusura'); assert.match(c.body, /^Chiusa la copia di gar0u su \$COPY: .* · [+−][\d,]+ USDC \([+−][\d,]+%\)$/);
+  } finally { jup.quote = real; }
+});

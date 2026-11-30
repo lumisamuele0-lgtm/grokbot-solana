@@ -238,6 +238,8 @@ function plainExit(reason) {
   return s.replace(/ · \d+ pres[ae] parzial[ei]$/, '');
 }
 // $SIMBOLO (abcd…pump): molti token Pump.fun hanno lo stesso simbolo (copie dello stesso tema), l'indirizzo breve li distingue
+// importo all'italiana per le notifiche: 0,05 SOL · 12,40 USDC
+const itAmt = (x, base) => `${(+x || 0).toLocaleString('it-IT', { minimumFractionDigits: base === 'SOL' ? 2 : 2, maximumFractionDigits: base === 'SOL' ? 4 : 2 })} ${base || ''}`.trim();
 const tokLabel = (sym, mint) => { const s = String(sym || ''); const sh = mint ? shortAddr(mint) : ''; return !s || s === sh ? (sh || '?') : `$${s}${sh ? ` (${sh})` : ''}`; };
 const fmtSol = (x) => (x >= 1 ? x.toFixed(2) : x >= 0.01 ? x.toFixed(3) : x.toPrecision(2)).replace('.', ',');
 
@@ -280,6 +282,8 @@ class Copy {
   }
   // «Cosa sta facendo adesso»: diario in parole semplici (ultimi 200, salvato nello stato)
   act(kind, text, extra = {}) {
+    const { push, ...ex } = extra || {}; extra = ex;
+    if (push) this.notify(push.kind || kind, push.title, push.body);
     const s = this.e.st.copy; if (!Array.isArray(s.activity)) s.activity = [];
     const t = Date.now(); const prev = s.activity[0];
     // operazioni non-swap ripetute dello stesso trader: una riga sola con il conteggio
@@ -290,6 +294,11 @@ class Copy {
     }
     s.activity.unshift({ t, kind, text, ...extra }); if (s.activity.length > 200) s.activity.length = 200;
     if (extra.wallet) this._tset(extra.wallet, { lastText: text, lastKind: kind, lastAt: t });
+  }
+  // notifica push (iPhone): il server la manda ai dispositivi iscritti, se quel tipo è acceso nelle preferenze
+  notify(kind, title, body) {
+    const mode = this.e.cfg.mode === 'REAL' ? 'REALE' : 'SIM';
+    try { this.e.emit('notify', { kind, title: `GrokBot · ${title} (${mode})`, body }); } catch { /* nessun ascoltatore */ }
   }
   // RPC nella corsia prioritaria (controllo wallet e copie passano davanti al calcolo dei punteggi)
   get frpc() { return this.rpc && this.rpc.fast ? this.rpc.fast() : this.rpc; }
@@ -746,7 +755,8 @@ class Copy {
       if (sw.t) this._lat('copy', copyLag);
       const st = this.statsOf(f.wallet); st.copied++; st.lagSum = (st.lagSum || 0) + copyLag; this.e.st.copy.stats[f.wallet] = st;
       const lagTxt = sw.t ? `copiato dopo ${Math.round(copyLag)} s${sw.seenAt ? `: visto dopo ${Math.round((sw.seenAt - sw.t) / 1000)} s, controlli ed esecuzione ${(workMs / 1000).toFixed(1).replace('.', ',')} s` : ''}` : 'copiato';
-      this.act('copy', `Ho copiato ${this.uname(f)}: ho comprato ${e.fmtBase(p.costBase)} di ${tokLabel(p.symbol, p.mint)}${mk.venue === 'curve' ? ' sulla curva Pump.fun' : ''} (${lagTxt}${chase != null ? `, prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1).replace('.', ',')}% rispetto al suo` : ''})`, { wallet: f.wallet, symbol: p.symbol });
+      const pushBody = `Copiato ${f.username || shortAddr(f.wallet)}: ho comprato ${itAmt(p.costBase, cfg.baseCurrency)} di ${p.symbol && p.symbol !== shortAddr(p.mint) ? `$${p.symbol}` : shortAddr(p.mint)}${sw.t ? ` (dopo ${Math.round(copyLag)} s)` : ''}`;
+      this.act('copy', `Ho copiato ${this.uname(f)}: ho comprato ${e.fmtBase(p.costBase)} di ${tokLabel(p.symbol, p.mint)}${mk.venue === 'curve' ? ' sulla curva Pump.fun' : ''} (${lagTxt}${chase != null ? `, prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1).replace('.', ',')}% rispetto al suo` : ''})`, { wallet: f.wallet, symbol: p.symbol, push: { title: 'copia', body: pushBody } });
       this.event('copy', `copiato ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(copyLag)} s${chase != null ? ` · prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1)}% vs trader` : ''}`, { symbol: p.symbol });
       this.e.log('COPY', `copiato acquisto di ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(copyLag)} s (lavoro ${workMs} ms)`);
       this.e.save();
@@ -777,7 +787,9 @@ class Copy {
     const r = this.rules();
     this.e.book.cooldown[`${tr.copy.wallet}:${tr.mint}`] = Date.now() + r.cooldownMin * 60000;
     { const u = tr.copy.username || shortAddr(tr.copy.wallet); const kind = /^Il trader/.test(tr.reason || '') ? 'leader-exit' : /^Stop-loss/.test(tr.reason || '') ? 'stop' : 'close';
-      this.act(kind, `Ho chiuso la copia di ${u} su $${tr.symbol}: ${plainExit(tr.reason)} · ${(tr.pnl || 0) >= 0 ? 'guadagno' : 'perdita'} ${this.e.fmtBase(Math.abs(tr.pnl || 0))}`, { wallet: tr.copy.wallet, symbol: tr.symbol, pnl: tr.pnl }); }
+      const pnl = tr.pnl || 0; const pct = tr.pnlPct != null ? ` (${tr.pnlPct >= 0 ? '+' : '−'}${Math.abs(tr.pnlPct).toFixed(1).replace('.', ',')}%)` : '';
+      const pushBody = `${kind === 'stop' ? 'Stop-loss' : 'Chiusa'} la copia di ${u} su $${tr.symbol}: ${plainExit(tr.reason)} · ${pnl >= 0 ? '+' : '−'}${itAmt(Math.abs(pnl), this.e.cfg.baseCurrency)}${pct}`;
+      this.act(kind, `Ho chiuso la copia di ${u} su $${tr.symbol}: ${plainExit(tr.reason)} · ${pnl >= 0 ? 'guadagno' : 'perdita'} ${this.e.fmtBase(Math.abs(pnl))}`, { wallet: tr.copy.wallet, symbol: tr.symbol, pnl: tr.pnl, push: { kind: kind === 'stop' ? 'stop' : 'close', title: kind === 'stop' ? 'stop-loss' : 'copia chiusa', body: pushBody } }); }
     this.event('close', `chiusa $${tr.symbol} (${tr.copy.username || shortAddr(tr.copy.wallet)}) · ${tr.reason} · ${tr.pnl >= 0 ? '+' : ''}${this.e.fmtBase(tr.pnl || 0)}`, { symbol: tr.symbol, pnl: tr.pnl });
   }
 

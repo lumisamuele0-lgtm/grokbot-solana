@@ -925,6 +925,72 @@
     nowStatus();
   }
   setInterval(nowStatus, 1000);
+  // ---------- notifiche push (Web Push standard, gratis): avviso quando il bot copia un trade, chiude, stop-loss, presa di profitto
+  const PUSH_KINDS = [['copy', 'Copia eseguita'], ['close', 'Copia chiusa (il trader esce o target)'], ['stop', 'Stop-loss'], ['tp', 'Presa di profitto']];
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = () => (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  const pushOk = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.isSecureContext;
+  const b64key = (s) => { const p = '='.repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, (c) => c.charCodeAt(0)); };
+  const sameKey = (a, b) => { if (!a || !b) return false; const x = new Uint8Array(a); if (x.length !== b.length) return false; for (let i = 0; i < x.length; i++) if (x[i] !== b[i]) return false; return true; };
+  let pushSt = null; let pushBusy = false; let pushInit = false;
+  async function pushSub() { if (!pushOk()) return null; const reg = await navigator.serviceWorker.ready; return reg.pushManager.getSubscription(); }
+  async function pushRefresh() {
+    const card = $('#pushCard'); if (!card) return;
+    const t = $('#pushT'); const act = $('#pushAct'); const prefs = $('#pushPrefs'); const st = $('#pushSt');
+    prefs.innerHTML = ''; act.innerHTML = ''; st.textContent = ''; st.className = 'push-st';
+    if (!pushOk()) {
+      if (isIOS && !standalone()) t.innerHTML = 'Su iPhone le notifiche arrivano solo dall\'app sulla <b>schermata Home</b> (iOS 16.4 o successivo): in Safari tocca <b>Condividi</b> → <b>Aggiungi alla schermata Home</b>, apri GrokBot dalla nuova icona e torna qui per premere «Attiva notifiche».';
+      else if (isIOS) t.textContent = 'Questo iPhone non supporta ancora le notifiche delle app web: aggiorna iOS alla versione 16.4 o successiva.';
+      else t.textContent = 'Questo browser non supporta le notifiche push (serve una connessione HTTPS e un browser recente).';
+      st.textContent = 'non disponibili'; return;
+    }
+    if (Notification.permission === 'denied') {
+      t.innerHTML = 'Hai bloccato le notifiche per GrokBot. Per riattivarle: <b>Impostazioni</b> dell\'iPhone → <b>Notifiche</b> → <b>GrokBot</b> → <b>Consenti notifiche</b> (su computer: icona del lucchetto accanto all\'indirizzo). Poi riapri l\'app.';
+      st.textContent = 'bloccate'; st.classList.add('bad'); return;
+    }
+    let sub = null; try { sub = await pushSub(); } catch {}
+    try { pushSt = await api('/api/push/status' + (sub ? '?endpoint=' + encodeURIComponent(sub.endpoint) : '')); } catch { pushSt = null; }
+    const on = !!(sub && pushSt && pushSt.subscribed);
+    if (!on) {
+      t.innerHTML = 'Ti avviso con una notifica quando il bot <b>copia un trade</b>, per esempio «Copiato gar0u: ho comprato 0,05 SOL di $Huang (dopo 4 s)», e se vuoi anche quando chiude una copia. Arrivano anche con l\'app chiusa. Gratis, nessun servizio a pagamento.';
+      act.innerHTML = '<button class="btn pri sm" type="button" data-push="on">🔔 Attiva notifiche</button>';
+      st.textContent = 'spente'; return;
+    }
+    st.textContent = 'attive su questo dispositivo'; st.classList.add('good');
+    t.textContent = `Riceverai una notifica per gli avvenimenti accesi qui sotto${pushSt.devices > 1 ? ` (dispositivi iscritti: ${pushSt.devices})` : ''}.`;
+    prefs.innerHTML = PUSH_KINDS.map(([k, l]) => `<div class="push-pr"><span>${esc(l)}</span><button type="button" class="sw ${pushSt.prefs[k] ? 'on' : ''}" data-push-pref="${k}" aria-pressed="${pushSt.prefs[k] ? 'true' : 'false'}" aria-label="${esc(l)}"></button></div>`).join('');
+    act.innerHTML = '<button class="btn sm" type="button" data-push="test">Invia una prova</button><button class="btn sm ghost" type="button" data-push="off">Disattiva</button>';
+  }
+  async function pushEnable() {
+    // la richiesta del permesso deve partire dal tocco sul pulsante (regola di iOS)
+    let perm = Notification.permission;
+    if (perm === 'default') perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast(perm === 'denied' ? 'Notifiche rifiutate: puoi riattivarle dalle Impostazioni' : 'Permesso non concesso'); return; }
+    const { publicKey } = await api('/api/push/public'); const key = b64key(publicKey);
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !sameKey(sub.options && sub.options.applicationServerKey, key)) { await sub.unsubscribe().catch(() => {}); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await api('/api/push/subscribe', { subscription: sub.toJSON() });
+    toast('Notifiche attive ✅');
+  }
+  async function pushDisable() {
+    const sub = await pushSub().catch(() => null);
+    if (sub) { await api('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+    toast('Notifiche disattivate su questo dispositivo');
+  }
+  $('#pushCard') && $('#pushCard').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-push],[data-push-pref]'); if (!b || pushBusy) return;
+    pushBusy = true; b.disabled = true;
+    try {
+      if (b.dataset.pushPref) { const k = b.dataset.pushPref; await api('/api/push/prefs', { prefs: { [k]: !(pushSt && pushSt.prefs[k]) } }); }
+      else if (b.dataset.push === 'on') await pushEnable();
+      else if (b.dataset.push === 'off') await pushDisable();
+      else if (b.dataset.push === 'test') { const r = await api('/api/push/test', {}); toast(r.sent ? 'Prova inviata: guarda le notifiche' : 'Nessun dispositivo raggiunto: riattiva le notifiche'); }
+    } catch (err) { toast(err.message || 'Operazione non riuscita'); }
+    finally { pushBusy = false; b.disabled = false; pushRefresh().catch(() => {}); }
+  });
+
   function render(s) {
     if (!s) return;
     const real = s.mode === 'REAL';
@@ -935,6 +1001,7 @@
     const lv = $('#live'); lv.classList.toggle('off', !s.live); lv.lastChild.textContent = s.live ? 'LIVE' : 'IN ATTESA';
     renderDash(s);
     try { renderNow(s); } catch {}
+    if (!pushInit) { pushInit = true; pushRefresh().catch(() => {}); }
     renderBoard(s);
     $('#heroMeta').textContent = `${nf(s.equity, s.base === 'SOL' ? 4 : 2)} ${s.base} · vincenti ${s.winRate == null ? '—' : nf(s.winRate, 0) + '%'} (${s.wins}/${s.wins + s.losses}) · commissioni ${nf(s.fees, s.base === 'SOL' ? 5 : 3)} ${s.base} · ROI ${nf(s.roi, 2)}x`;
     const kb = $('#killBox'); kb.classList.toggle('hidden', !s.killed);

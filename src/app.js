@@ -10,6 +10,7 @@ const { PublicKey } = require('@solana/web3.js');
 const { Keystore } = require('./keystore');
 const { Auth } = require('./auth');
 const { Engine } = require('./engine');
+const { Push } = require('./push');
 const chain = require('./chain');
 const { USDC } = require('./tokens');
 const { writeAtomic } = require('./store');
@@ -72,6 +73,9 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
     if (!auth.isSetup()) setupToken = crypto.randomBytes(5).toString('hex').toUpperCase();
   }
   const engine = new Engine({ dataDir, keystore: ks, ...engineOpts });
+  // notifiche push (iPhone/Android/desktop): chiavi VAPID solo nella cartella dati cifrata
+  const push = new Push(dataDir, { subject: env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : undefined, log: (m) => engine.log('NOTIFICHE', m), sender: engineOpts.pushSender });
+  engine.on('notify', (msg) => { if (!msg || !msg.kind) return; push.notify(msg.kind, msg).catch((e) => engine.log('NOTIFICHE', `invio non riuscito: ${String(e.message).slice(0, 80)}`, 'warn')); });
 
   const app = express();
   app.disable('x-powered-by');
@@ -160,6 +164,8 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
   });
 
   // pubblico: stato della ricerca del MENTORE (nessun dato del portafoglio) e stato dell'accesso
+  // chiave pubblica VAPID (non è un segreto: serve al browser per iscriversi)
+  app.get('/api/push/public', (req, res) => res.json({ publicKey: push.publicKey() }));
   app.get('/api/research/status', (req, res) => res.json(engine.research.publicStatus()));
   app.get('/api/auth/status', (req, res) => {
     const tok = cookieOf(req); const ok = auth.check(tok);
@@ -223,6 +229,13 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
   const hostInfo = () => ({ demo: DEMO, persistent: PERSISTENT, container: IN_CONTAINER });
   // gestione della chiave resoconto (solo con la sessione del PIN): stato, nuova chiave (mostrata UNA volta), revoca
   app.get('/api/report-key', (req, res) => res.json(auth.reportStatus()));
+  // notifiche push: stato, iscrizione di questo dispositivo, preferenze, prova (sessione + CSRF come tutti i POST)
+  const epOf = (req) => (typeof req.body.endpoint === 'string' ? req.body.endpoint.slice(0, 1000) : null);
+  app.get('/api/push/status', (req, res) => res.json(push.status(typeof req.query.endpoint === 'string' ? req.query.endpoint.slice(0, 1000) : null)));
+  app.post('/api/push/subscribe', wrap(async (req) => { try { if (!env.RAILWAY_PUBLIC_DOMAIN && /^[a-z0-9.-]+(:\d+)?$/i.test(String(req.headers.host || ''))) push.subject = `https://${req.headers.host}`; const r = push.subscribe(req.body.subscription, req.headers['user-agent']); if (req.body.prefs) push.setPrefs(req.body.prefs); engine.log('NOTIFICHE', `dispositivo iscritto alle notifiche (${r.devices} in tutto)`); return { ok: true, ...push.status(req.body.subscription.endpoint) }; } catch (e) { throw new Bad(e.message); } }));
+  app.post('/api/push/unsubscribe', wrap(async (req) => ({ ok: true, ...push.unsubscribe(epOf(req)) })));
+  app.post('/api/push/prefs', wrap(async (req) => ({ ok: true, ...push.setPrefs(req.body.prefs || {}) })));
+  app.post('/api/push/test', wrap(async () => { const n = await push.notify('test', { title: 'GrokBot · prova', body: 'Le notifiche funzionano: ti avviso quando copio un trade.' }); return { ok: n > 0, sent: n, ...push.status() }; }));
   app.post('/api/report-key', wrap(async (req, res) => { res.setHeader('Cache-Control', 'no-store'); const token = auth.createReportKey(); return { ok: true, token, ...auth.reportStatus() }; }));
   app.post('/api/report-key/revoke', wrap(async () => { auth.revokeReport(); return { ok: true, ...auth.reportStatus() }; }));
   app.get('/api/state', (req, res) => res.json({ ...engine.snapshot(), host: hostInfo() }));
@@ -339,7 +352,7 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
     const st = err.status || err.statusCode || 500;
     res.status(st >= 400 && st < 600 ? st : 500).json({ error: st === 413 ? 'Richiesta troppo grande' : st === 400 ? 'Richiesta non valida' : 'Errore del server' });
   });
-  return { app, engine, auth, ks, get setupToken() { return setupToken; }, persistent: PERSISTENT, demo: DEMO, inContainer: IN_CONTAINER };
+  return { app, engine, auth, ks, push, get setupToken() { return setupToken; }, persistent: PERSISTENT, demo: DEMO, inContainer: IN_CONTAINER };
 }
 function lanUrls(port) {
   const out = [];

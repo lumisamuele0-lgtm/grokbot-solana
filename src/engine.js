@@ -709,7 +709,7 @@ class Engine extends EventEmitter {
         const fc = p.failCount || 0;
         await this.sellPosition(p, r.frac, r.reason, null, r.stage);
         if (p.copy && r.stage === 'c1' && (p.failCount || 0) === fc) { p.copyTp1 = true; // presa parziale della copia fatta (o saltata perché troppo piccola)
-          try { this.copy.act('tp', `Presa di profitto su $${p.symbol} (${p.copy.username || 'trader'}): +${(r.change || 0).toFixed(0)}%, ho venduto il ${Math.round((r.frac || 0) * 100)}% e lascio correre il resto con un trailing stop`, { wallet: p.copy.wallet, symbol: p.symbol }); } catch {} }
+          try { this.copy.act('tp', `Presa di profitto su $${p.symbol} (${p.copy.username || 'trader'}): +${(r.change || 0).toFixed(0)}%, ho venduto il ${Math.round((r.frac || 0) * 100)}% e lascio correre il resto con un trailing stop`, { wallet: p.copy.wallet, symbol: p.symbol, push: { title: 'presa di profitto', body: `Presa di profitto su $${p.symbol} (${p.copy.username || 'trader'}): +${(r.change || 0).toFixed(0)}%, venduto il ${Math.round((r.frac || 0) * 100)}%, il resto corre con trailing stop` } }); } catch {} }
       }
     }
     this.actx = null;
