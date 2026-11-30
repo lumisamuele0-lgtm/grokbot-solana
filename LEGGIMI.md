@@ -315,14 +315,18 @@ In cima alla Home c'è una casella che spiega, in parole semplici e aggiornata o
 
 Il diario tiene gli ultimi 200 avvenimenti, è salvato nello stato (resta dopo un riavvio) e compare anche in `/api/report` (`copy.activity`, ultimi 30).
 
-## 9i. Token sulla curva Pump.fun (dalla cache v37)
+## 9i. Token sulla curva Pump.fun e «copia gli stessi acquisti» (dalla cache v38)
 
 I trader seguiti comprano quasi sempre token **ancora sulla curva di Pump.fun** (38 acquisti su 40 di gar0u il 30/11): DexScreener per questi token non dà la liquidità, quindi prima venivano tutti scartati («liquidità sconosciuta»).
 
-- Ora il bot legge **la curva on-chain** (account `bonding-curve` del programma Pump.fun, RPC gratuito): **liquidità = SOL veri dentro la curva × prezzo SOL** (quello che si può davvero rivendere), prezzo dalle riserve virtuali, età da DexScreener o dalla prima firma della curva.
-- Token già **migrati** (PumpSwap, Raydium): liquidità e prezzo da DexScreener come prima. Se la curva risulta completata ma il pool non è ancora su DexScreener, il motivo lo dice.
-- **Soglie predefinite** (modificabili in Impostazioni): curva **1.000 $** (la curva arriva al massimo a ~85 SOL ≈ 6.000 $ con SOL a 70 $, poi migra: una soglia di 8-10.000 $ bloccherebbe il 100% dei token sulla curva); pool **10.000 $** (prima 20.000 $; un pool appena migrato ne ha circa 12.000 $).
-- In SIMULAZIONE il prezzo d'acquisto viene dalle quote reali di Jupiter, che sulla curva includono la commissione Pump.fun (~1,25%) e lo slittamento: verificato con il calcolo diretto sulla curva (scarto < 0,5%).
+- Il bot legge **la curva on-chain** (account `bonding-curve` del programma Pump.fun, RPC gratuito): **liquidità = SOL veri dentro la curva × prezzo SOL**, prezzo dalle riserve virtuali, età da DexScreener o dalla prima firma della curva. Token già **migrati** (PumpSwap, Raydium): DexScreener come prima.
+- Curve **non standard** (per esempio quotate in PUMP invece che in SOL: 15 dei 40 acquisti di gar0u) e token appena migrati: la liquidità non si legge; **in SIMULAZIONE si copia lo stesso** al prezzo della quote Jupiter reale; in REALE no.
+- **Richiesta di Samuele: copiare gli stessi acquisti dei trader, anche sui token appena nati.** Predefiniti (configurazione v20, modificabili in Impostazioni):
+  - età minima del token **0 = filtro spento** (prima 15 minuti);
+  - liquidità minima: curva Pump.fun **0 $**, pool **1.000 $** (prima 20.000 $);
+  - sulle copie restano solo i controlli «non si può rivendere»: autorità mint/freeze attive, estensioni Token-2022 rischiose, **via di vendita su Jupiter**; punteggio RugCheck e «holder concentrati» non bloccano più le copie (sulla curva è la curva stessa a tenere quasi tutti i token);
+  - impatto massimo delle copie **3%** come previsto: prima veniva letto per errore il valore generale degli spot (1%), più basso della sola commissione Pump.fun (~1,25%), e bloccava ogni copia sulla curva.
+- Invariati: esclusione dei **trader** sniper (impostazione a parte), stop-loss, 5% per copia, tetto 20%, perdita giornaliera, kill switch, REALE (spot REALE spento), ritardo massimo e rincorsa del prezzo (15%).
+- In SIMULAZIONE il prezzo d'acquisto viene dalle quote reali di Jupiter, che sulla curva includono la commissione Pump.fun e lo slittamento (verificato con il calcolo diretto sulla curva: scarto < 0,5%).
 - Nel diario ogni token è indicato con simbolo **e indirizzo breve** (es. `$CTC (5345…pump)`): molti token Pump.fun hanno lo stesso simbolo.
-- Il filtro età (15 minuti) non è stato toccato: su 37 acquisti di gar0u con età nota, 20 erano su token più giovani di 15 minuti.
-- Analisi ripetibile: `node tools/copy-replay/curve-audit.js <wallet>`.
+- Analisi ripetibile: `node tools/copy-replay/curve-audit.js <wallet>`; prova completa su un acquisto vero: `node tools/copy-replay/replay.js <wallet>`.

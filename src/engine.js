@@ -484,7 +484,7 @@ class Engine extends EventEmitter {
     const blk = this.spotBlock(); if (blk) { this.bump('RISCHIO'); this.agent('RISCHIO', blk, 'block', { token: sym }); return; }
     // sicurezza: autorità mint/freeze, RugCheck, Token-2022 rischioso (stesse regole di VERIFICA)
     const sf = await this.market.checkSafety(best.m, (x) => chain.mintInfo(this.conn, x)).catch(() => null);
-    const bad = S.safetyRules(sf, cfg, false);
+    const bad = bot === 'copy' ? S.copyHoneypotRules(sf) : S.safetyRules(sf, cfg, false);
     if (bad.length) { bad.forEach((r) => this.rule(r.label)); this.bump('VERIFICA'); this.agent('VERIFICA', `$${sym} scartato: ${bad.map((r) => r.label).join(', ')}`, 'reject', { token: sym }); best.coinBad = true; return; }
     // anti-honeypot: deve esistere una via di vendita su Jupiter
     const px = this.priceBase(best.m);

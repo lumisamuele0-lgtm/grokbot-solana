@@ -13,13 +13,13 @@ const MEME = 'Meme111111111111111111111111111111111111111';
 test('regole predefinite: 14 giorni, 5% per copia, liquidità 20k, sniper esclusi, esci col trader', () => {
   assert.strictEqual(RULES.minDays, 14);
   assert.strictEqual(RULES.copyPct, 5);
-  assert.strictEqual(RULES.minLiqUsd, 10000); assert.strictEqual(RULES.minCurveLiqUsd, 1000);
+  assert.strictEqual(RULES.minLiqUsd, 1000); assert.strictEqual(RULES.minCurveLiqUsd, 0); assert.strictEqual(RULES.sniperMinAgeMin, 0);
   assert.strictEqual(RULES.excludeSnipers, true);
   assert.strictEqual(RULES.exitWhenLeaderExits, true);
   assert.strictEqual(RULES.maxExposurePerTraderPct, 25);
   const r = rulesOf({ copyPct: 8, slippageBps: 200, maxOpen: 4, excludeSnipers: false, maxPriceImpactPct: 10 });
   assert.strictEqual(r.copyPct, 8);
-  assert.strictEqual(r.maxSlippageBps, 150, 'slippage delle copie mai oltre 1,5%'); assert.strictEqual(r.maxPriceImpactPct, 3, 'impatto mai oltre 3%');
+  assert.strictEqual(r.maxSlippageBps, 150, 'slippage delle copie mai oltre 1,5%'); assert.strictEqual(r.maxPriceImpactPct, 3, 'impatto mai oltre 3%'); assert.strictEqual(rulesOf({ maxPriceImpactPct: 1 }).maxPriceImpactPct, 3, 'il valore generale degli spot (1%) non vale per le copie: la sola commissione Pump.fun è ~1,25%');
   assert.strictEqual(rulesOf({ slippageBps: 100 }).maxSlippageBps, 100);
   assert.strictEqual(r.maxOpen, 4);
   assert.strictEqual(r.excludeSnipers, false);
@@ -152,12 +152,10 @@ test('copia: filtri liquidità, sniper e sicurezza; tetto per trader e margine m
   const real = jup.quote;
   try {
     let e = mkCopyEngine(); jup.quote = quoteStub(e);
-    e.copy.tokenMarket = async () => ({ liqUsd: 5000, ageMin: 600, symbol: 'COPY' }); await e.copy._onLeaderBuy(e.copy.followed()[0], buy, Date.now());
-    assert.strictEqual(e.book.positions.length, 0, 'liquidità < 20k scartata');
-    e.copy.tokenMarket = async () => ({ liqUsd: null, ageMin: 600, symbol: 'COPY' }); await e.copy._onLeaderBuy(e.copy.followed()[0], buy, Date.now());
-    assert.strictEqual(e.book.positions.length, 0, 'liquidità sconosciuta scartata');
-    e.copy.tokenMarket = async () => ({ liqUsd: 250000, ageMin: 3, symbol: 'COPY' }); await e.copy._onLeaderBuy(e.copy.followed()[0], buy, Date.now());
-    assert.strictEqual(e.book.positions.length, 0, 'token di 3 minuti (sniper) scartato');
+    e.copy.tokenMarket = async () => ({ liqUsd: 500, ageMin: 600, symbol: 'COPY' }); await e.copy._onLeaderBuy(e.copy.followed()[0], buy, Date.now());
+    assert.strictEqual(e.book.positions.length, 0, 'pool sotto 1 000 $ scartato');
+    e.cfg.sniperMinAgeMin = 15; e.copy.tokenMarket = async () => ({ liqUsd: 250000, ageMin: 3, symbol: 'COPY' }); await e.copy._onLeaderBuy(e.copy.followed()[0], buy, Date.now());
+    assert.strictEqual(e.book.positions.length, 0, 'con il filtro età acceso (15 min) un token di 3 minuti è scartato'); e.cfg.sniperMinAgeMin = 0;
     e.copy.tokenMarket = async () => ({ liqUsd: 250000, ageMin: 600, symbol: 'COPY' });
     e.market.safety[M] = { ...e.market.safety[M], mintAuthority: 'x'.repeat(44), danger: ['mint'], rugScore: 99 };
     await e.copy._onLeaderBuy(e.copy.followed()[0], buy, Date.now()); assert.strictEqual(e.book.positions.length, 0, 'token pericoloso scartato');
@@ -188,7 +186,7 @@ test('copia bloccata da pausa, kill switch, limite giornaliero e REALE con spot 
 
 test('impostazioni copytrading: limiti applicati (copia ≤ 20%, stop 5–60%) e il ritmo di controllo dei wallet rispetta pollSec', async () => {
   assert.deepStrictEqual(C.LIMITS.copyPct, [0.5, 20]); assert.deepStrictEqual(C.LIMITS.slPct, [5, 60]);
-  assert.strictEqual(C.sanitize({ copyPct: 90 }, C.DEFAULTS).copyPct, 20); assert.strictEqual(C.sanitize({ minLiqUsd: 10 }, C.DEFAULTS).minLiqUsd, 1000);
+  assert.strictEqual(C.sanitize({ copyPct: 90 }, C.DEFAULTS).copyPct, 20); assert.strictEqual(C.sanitize({ minLiqUsd: -5 }, C.DEFAULTS).minLiqUsd, 0);
   const e = mkCopyEngine(); let polls = 0; e.copy._pollWallet = async () => { polls++; }; e.copy.refreshBoard = async () => []; e.copy.boardAt = Date.now();
   const t0 = Date.now(); await e.copy.tick(t0); await e.copy.tick(t0 + 5000); assert.strictEqual(polls, 1, 'non più spesso di pollSec');
   await e.copy.tick(t0 + 21000); assert.strictEqual(polls, 2);

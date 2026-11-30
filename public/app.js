@@ -854,9 +854,9 @@
     { k: 'minHoldMin', label: 'Tenuta minima (minuti, mediana)', help: 'Chi rivende in pochi secondi è quasi sempre un bot: con il nostro ritardo di qualche secondo non si riesce a copiarlo.' },
     { k: 'minScore', label: 'Punteggio minimo per i consigli', help: 'Punteggio 0–100 calcolato da win rate, profit factor, giorni in utile, utile non concentrato in un solo trade e attività.' },
     { k: 'maxTradesPerDay', label: 'Max posizioni al giorno', help: 'Oltre questa media mensile il portafoglio è troppo frequente: spesso è un bot.' },
-    { k: 'sniperMinAgeMin', label: 'Età minima del token (minuti)', help: 'Se «escludi gli sniper» è acceso, non copiamo token nati da meno di questi minuti (acquisti nei primi blocchi).' },
-    { k: 'minLiqUsd', label: 'Liquidità minima del pool ($)', help: 'Per i token già in un pool (PumpSwap, Raydium…): sotto questa liquidità (predefinito 10.000 $, un pool appena migrato da Pump.fun ne ha circa 12.000 $) non copiamo, anche se il trader compra.' },
-    { k: 'minCurveLiqUsd', label: 'Liquidità minima sulla curva Pump.fun ($)', help: 'Per i token ancora sulla curva di Pump.fun (non ancora in un pool): contiamo i SOL veri dentro la curva, cioè quanto si può rivendere. La curva arriva al massimo a ~85 SOL (≈ 6.000 $ con SOL a 70 $), poi migra. Predefinito 1.000 $: scarta le curve quasi vuote, dove anche una piccola vendita fa crollare il prezzo.' },
+    { k: 'sniperMinAgeMin', label: 'Età minima del token (minuti)', help: '0 = spento (predefinito): copiamo anche i token appena nati, come fa il trader. Con un valore più alto non copiamo i token nati da meno di questi minuti.' },
+    { k: 'minLiqUsd', label: 'Liquidità minima del pool ($)', help: 'Per i token già in un pool (PumpSwap, Raydium…): sotto questa liquidità non copiamo. Predefinito 1.000 $ (molto basso, per copiare gli stessi acquisti dei trader); alzalo per più prudenza.' },
+    { k: 'minCurveLiqUsd', label: 'Liquidità minima sulla curva Pump.fun ($)', help: 'Per i token ancora sulla curva di Pump.fun (non ancora in un pool): contiamo i SOL veri dentro la curva, cioè quanto si può rivendere. La curva arriva al massimo a ~85 SOL (≈ 6.000 $ con SOL a 70 $), poi migra. Predefinito 0 $: copiamo anche sulle curve appena aperte. Se la liquidità non si può leggere, in SIMULAZIONE copiamo lo stesso al prezzo della quote Jupiter.' },
     { k: 'copyPct', label: 'Dimensione di ogni copia (% del capitale)', help: 'Quanto del saldo usiamo per ogni operazione copiata. Valore piccolo di default; puoi alzarlo, con tetto al 20%.' },
     { k: 'maxOpen', label: 'Posizioni aperte massime', help: 'Quante copie possono stare aperte insieme.' },
     { k: 'slippageBps', label: 'Slippage massimo (punti base)', help: '100 = 1%. Se la quota Jupiter supera questo scostamento, la copia non parte.' },
@@ -882,7 +882,7 @@
     const box = $('#copyRules'); if (!box || !s || !s.cfg) return;
     const c = s.cfg;
     const bools = [
-      { k: 'excludeSnipers', label: 'Escludi gli sniper', help: 'Non copiamo token appena lanciati (primi minuti). Riduce i bundle e gli acquisti nei primi blocchi.' },
+      { k: 'excludeSnipers', label: 'Escludi i trader sniper', help: 'Non copiamo i trader che comprano quasi sempre nei primissimi secondi di vita dei token (statistiche calcolate da noi). L\'età del token si regola a parte («Età minima del token»).' },
       { k: 'exitWhenLeaderExits', label: 'Esci quando il trader vende', help: 'Se il trader vende lo stesso token usciamo nella stessa proporzione: vende il 40%, vendiamo il 40%; vende quasi tutto, chiudiamo.' },
       { k: 'autoReplace', label: 'Cambio automatico dei trader (SIM)', help: 'In simulazione sostituiamo da soli un trader seguito che peggiora (inattivo, colpo fortunato, win rate basso, fuori classifica) con il miglior consigliato. Mai prima di 6 ore e mai con copie aperte. In REALE solo consigli.' },
     ];

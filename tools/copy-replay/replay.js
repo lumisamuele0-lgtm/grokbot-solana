@@ -28,6 +28,7 @@ const { SOL, USDC } = require('../../src/tokens');
   fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ budget: Number(process.env.BUDGET || 100), baseCurrency: 'USDC', mode: 'SIM' }));
   const e = new Engine({ dataDir: d, keystore: new Keystore(path.join(d, 'w.json')) });
   e.refreshBalances = async () => {};
+  { const ag = e.agent.bind(e); e.agent = (who, msg, ...r) => { if (/RISCHIO|ESECUZIONE|VERIFICA/.test(who) && !/^spot 1x/.test(msg)) console.log(`  [${who}] ${msg}`); return ag(who, msg, ...r); }; }
   await e.market.refreshPrices([SOL, USDC, sw.mint]); e.lastPriceOk = Date.now(); e.cfg.trading = true;
   const f = e.copy.follow(W) && e.copy.followed()[0];
   const now = Date.now(); const replay = { ...sw, t: now }; // ritardo azzerato solo per la prova: il resto (prezzo, liquidità, sicurezza, quote) è reale
@@ -40,6 +41,7 @@ const { SOL, USDC } = require('../../src/tokens');
   }
   if (p) {
     await e.market.refreshPrices([sw.mint]); e.lastPriceOk = Date.now();
+    console.log(`Prezzo per il monitor (stop/uscite): ${e.market.prices[sw.mint] ? e.market.prices[sw.mint].usd : 'non disponibile'} $ · ingresso ${p.entryPrice} $`);
     await e.copy._onLeaderSell(f, { side: 'SELL', mint: sw.mint, sellPct: 0.5 }, Date.now());
     console.log(`Il trader vende il 50% → resta ${(p.qty).toFixed(2)} token${e.book.positions.length ? '' : ' (posizione chiusa)'}`);
     await e.copy._onLeaderSell(f, { side: 'SELL', mint: sw.mint, sellPct: 1 }, Date.now());

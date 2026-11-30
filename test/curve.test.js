@@ -62,21 +62,39 @@ test('copia su curva Pump.fun: liquidità = SOL veri × prezzo SOL, prezzo dalla
   } finally { jup.quote = real; }
 });
 
-test('curva quasi vuota → saltato con motivo; token migrato senza pool su DexScreener → motivo chiaro; pool sotto 10 000 $ → saltato', async () => {
-  const e = mkE({ account: acct({ vTok: 1069e6, vSol: 30.1, realTok: 789e6, realSol: 0.1 }) }); const f = e.copy.followed()[0];
-  await e.copy._onLeaderBuy(f, { side: 'BUY', mint: M, qty: 1e6, solSpent: 0.9, sig: 's1', t: Date.now() }, Date.now());
-  assert.match(e.st.copy.skips[0].reason, /^liquidità 7 \$ < 1000 \$ \(curva Pump\.fun\)/);
-  assert.match(e.st.copy.activity[0].text, /^Non ho copiato gar0u su \$CTC \(5345…pump\): troppa poca liquidità sulla curva Pump\.fun \(7 \$, minimo 1000 \$\)/);
-  const e2 = mkE({ account: acct({ ...healthy, complete: true }), dex: async () => ({ liqUsd: null, ageMin: 30, symbol: 'CTC', dex: 'pumpfun' }) });
-  await e2.copy._onLeaderBuy(e2.copy.followed()[0], { side: 'BUY', mint: M, qty: 1e6, solSpent: 0.9, sig: 's2', t: Date.now() }, Date.now());
-  assert.match(e2.st.copy.skips[0].reason, /appena migrato/);
-  const e3 = mkE({ dex: async () => ({ liqUsd: 2673, ageMin: 9000, symbol: 'CTC', priceUsd: 1e-5, dex: 'pumpswap' }) });
-  await e3.copy._onLeaderBuy(e3.copy.followed()[0], { side: 'BUY', mint: M2, qty: 1e5, solSpent: 0.7, sig: 's3', t: Date.now() }, Date.now());
-  assert.match(e3.st.copy.skips[0].reason, /^liquidità 2673 \$ < 10\.000 \$$/); assert.match(e3.st.copy.activity[0].text, /\$CTC \(24Zw…pump\)/);
-  // età: la curva giovane resta bloccata dal filtro dei 15 minuti (non lo allentiamo)
-  const e4 = mkE({ account: acct(healthy), dex: async () => ({ liqUsd: null, ageMin: 4, symbol: 'CTC', dex: 'pumpfun' }) });
-  await e4.copy._onLeaderBuy(e4.copy.followed()[0], { side: 'BUY', mint: M, qty: 1e6, solSpent: 0.9, sig: 's4', t: Date.now() }, Date.now());
-  assert.match(e4.st.copy.skips[0].reason, /token nato da 4 min/);
+test('soglie: curva quasi vuota copiata con i nuovi predefiniti (0 $) o saltata se alzi la soglia; pool sotto soglia; filtro età solo se acceso; curva non standard copiata in SIM con il prezzo Jupiter', async () => {
+  const real = jup.quote;
+  try {
+    const stub = (px) => async (i, o, amt) => (i === USDC ? { outAmount: String(Math.floor((Number(amt) / 1e6 / px) * 0.98 * 1e6)), priceImpactPct: '0.006' } : { outAmount: String(Math.floor((Number(amt) / 1e6) * px * 0.98 * 1e6)), priceImpactPct: '0.006' });
+    const empty = { vTok: 1069e6, vSol: 30.1, realTok: 789e6, realSol: 0.1 };
+    const pxE = (30.1 / 1069e6) * 70;
+    const e = mkE({ account: acct(empty) }); jup.quote = stub(pxE); const f = e.copy.followed()[0];
+    await e.copy._onLeaderBuy(f, { side: 'BUY', mint: M, qty: 1e6, solSpent: 1e6 * pxE / 70, sig: 's1', t: Date.now() }, Date.now());
+    assert.strictEqual(e.book.positions.length, 1, `curva appena aperta copiata: ${JSON.stringify(e.st.copy.skips[0])}`);
+    const e1 = mkE({ account: acct(empty) }); e1.cfg.minCurveLiqUsd = 1000;
+    await e1.copy._onLeaderBuy(e1.copy.followed()[0], { side: 'BUY', mint: M, qty: 1e6, solSpent: 0.9, sig: 's1', t: Date.now() }, Date.now());
+    assert.match(e1.st.copy.skips[0].reason, /^liquidità 7 \$ < 1000 \$ \(curva Pump\.fun\)/);
+    assert.match(e1.st.copy.activity[0].text, /^Non ho copiato gar0u su \$CTC \(5345…pump\): troppa poca liquidità sulla curva Pump\.fun \(7 \$, minimo 1000 \$\)/);
+    const e3 = mkE({ dex: async () => ({ liqUsd: 600, ageMin: 9000, symbol: 'CTC', priceUsd: 1e-5, dex: 'pumpswap' }) });
+    await e3.copy._onLeaderBuy(e3.copy.followed()[0], { side: 'BUY', mint: M2, qty: 1e5, solSpent: 0.7, sig: 's3', t: Date.now() }, Date.now());
+    assert.match(e3.st.copy.skips[0].reason, /^liquidità 600 \$ < 1000 \$$/); assert.match(e3.st.copy.activity[0].text, /\$CTC \(24Zw…pump\)/);
+    // età del token: spenta per default (copiamo anche i token di 4 minuti), attiva solo se la imposti
+    const young = { vTok: 587e6, vSol: 60, realTok: 307e6, realSol: 30 }; const pxY = (60 / 587e6) * 70;
+    const e4 = mkE({ account: acct(young), dex: async () => ({ liqUsd: null, ageMin: 4, symbol: 'CTC', dex: 'pumpfun' }) }); jup.quote = stub(pxY);
+    await e4.copy._onLeaderBuy(e4.copy.followed()[0], { side: 'BUY', mint: M, qty: 1e6, solSpent: 1e6 * pxY / 70, sig: 's4', t: Date.now() }, Date.now());
+    assert.strictEqual(e4.book.positions.length, 1, 'token di 4 minuti copiato (filtro età spento)');
+    const e4b = mkE({ account: acct(young), dex: async () => ({ liqUsd: null, ageMin: 4, symbol: 'CTC', dex: 'pumpfun' }) }); e4b.cfg.sniperMinAgeMin = 15;
+    await e4b.copy._onLeaderBuy(e4b.copy.followed()[0], { side: 'BUY', mint: M, qty: 1e6, solSpent: 0.9, sig: 's4', t: Date.now() }, Date.now());
+    assert.match(e4b.st.copy.skips[0].reason, /token nato da 4 min/);
+    // curva non standard (quotata in un altro token): liquidità non leggibile → in SIM copiamo al prezzo della quote Jupiter
+    const e5 = mkE({ account: acct({ vTok: 782.5e6, vSol: 1704.8, realTok: 502.6e6, realSol: 461.5 }) }); jup.quote = stub(5e-6);
+    await e5.copy._onLeaderBuy(e5.copy.followed()[0], { side: 'BUY', mint: M, qty: 4.6e7, solSpent: 4, sig: 's5', t: Date.now() }, Date.now());
+    assert.strictEqual(e5.book.positions.length, 1, JSON.stringify(e5.st.copy.skips[0])); assert.ok(Math.abs(e5.book.positions[0].entryPrice - 5e-6 / 0.98) / 5e-6 < 0.05);
+    // nessuna quote Jupiter (non si può comprare né rivendere) → saltato
+    const e6 = mkE({ account: acct({ vTok: 782.5e6, vSol: 1704.8, realTok: 502.6e6, realSol: 461.5 }) }); jup.quote = async () => { throw new Error('Nessuna rotta Jupiter'); };
+    await e6.copy._onLeaderBuy(e6.copy.followed()[0], { side: 'BUY', mint: M, qty: 4.6e7, solSpent: 4, sig: 's6', t: Date.now() }, Date.now());
+    assert.strictEqual(e6.book.positions.length, 0); assert.match(e6.st.copy.skips[0].reason, /nessuna quote Jupiter|esecuzione rifiutata/);
+  } finally { jup.quote = real; }
 });
 
 test('parseSwap: il token comprato è quello che entra nel wallet del trader (non il primo saldo token della transazione)', () => {
@@ -87,8 +105,19 @@ test('parseSwap: il token comprato è quello che entra nel wallet del trader (no
   const sw = parseSwap(tx, W); assert.strictEqual(sw.mint, M); assert.strictEqual(sw.qty, 1234); assert.strictEqual(sw.solSpent, 3);
 });
 
-test('configurazione v19: pool 20 000 → 10 000 $ solo se era il predefinito; nuova soglia curva 1 000 $', () => {
-  const a = C.migrateConfig({ cfgVersion: 18, minLiqUsd: 20000 }).cfg; assert.strictEqual(a.minLiqUsd, 10000); assert.strictEqual(a.minCurveLiqUsd, 1000);
-  const b = C.migrateConfig({ cfgVersion: 18, minLiqUsd: 35000 }).cfg; assert.strictEqual(b.minLiqUsd, 35000, 'scelta dell\'utente rispettata');
-  assert.strictEqual(C.sanitize({ minCurveLiqUsd: 5 }, C.DEFAULTS).minCurveLiqUsd, 100);
+test('configurazione v19/v20: età del token spenta, liquidità minima bassa (pool 1 000 $, curva 0 $); valori scelti dall\'utente rispettati', () => {
+  const a = C.migrateConfig({ cfgVersion: 18, minLiqUsd: 20000, sniperMinAgeMin: 15, excludeSnipers: true }).cfg;
+  assert.deepStrictEqual([a.minLiqUsd, a.minCurveLiqUsd, a.sniperMinAgeMin, a.excludeSnipers], [1000, 0, 0, true], 'esclusione dei trader sniper invariata');
+  const live = C.migrateConfig({ cfgVersion: 19, minLiqUsd: 10000, minCurveLiqUsd: 1000, sniperMinAgeMin: 15 }).cfg; assert.deepStrictEqual([live.minLiqUsd, live.minCurveLiqUsd, live.sniperMinAgeMin], [1000, 0, 0]);
+  const b = C.migrateConfig({ cfgVersion: 19, minLiqUsd: 35000, sniperMinAgeMin: 30 }).cfg; assert.deepStrictEqual([b.minLiqUsd, b.sniperMinAgeMin], [35000, 30], 'scelte dell\'utente rispettate');
+  assert.strictEqual(C.sanitize({ minCurveLiqUsd: -5 }, C.DEFAULTS).minCurveLiqUsd, 0);
+});
+
+test('controlli sulle copie: solo «non si può rivendere» (mint/freeze, Token-2022 rischioso, dati mint mancanti); RugCheck alto e holder concentrati non bloccano', () => {
+  const S = require('../src/strategy');
+  assert.deepStrictEqual(S.copyHoneypotRules({ rugScore: 99, danger: ['x'], holderRisk: true, mintAuthority: null, freezeAuthority: null, token2022Ext: false }), []);
+  assert.deepStrictEqual(S.copyHoneypotRules({ freezeAuthority: 'F'.repeat(44) }).map((x) => x.key), ['AUTH']);
+  assert.deepStrictEqual(S.copyHoneypotRules({ token2022Ext: true }).map((x) => x.key), ['T22']);
+  assert.deepStrictEqual(S.copyHoneypotRules({ rpcError: 'timeout' }).map((x) => x.key), ['DATA']);
+  assert.ok(S.safetyRules({ rugScore: 99, danger: [] }, { maxRugScore: 30 }, false).length > 0, 'fuori dal copytrading le regole complete restano');
 });

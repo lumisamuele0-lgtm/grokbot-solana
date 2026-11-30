@@ -30,10 +30,10 @@ const RULES = {
   minPnlSol: 1,           // PnL realizzato mensile minimo (SOL)
   minPnlPct: 10,          // rendimento % mensile minimo
   maxTradesPerDay: 40,    // oltre = troppo frequente, probabilmente un bot
-  excludeSnipers: true,   // niente token nati da meno di sniperMinAgeMin minuti
-  sniperMinAgeMin: 15,
-  minLiqUsd: 10000,       // pool (PumpSwap/Raydium/…): liquidità DexScreener, entrambi i lati; un pool appena migrato da Pump.fun ha ~12 000 $
-  minCurveLiqUsd: 1000,   // curva Pump.fun: SOL VERI dentro la curva × prezzo SOL (ciò che si può rivendere); la curva arriva al massimo a ~85 SOL
+  excludeSnipers: true,   // esclude i TRADER sniper (statistiche calcolate); non riguarda l'età del token
+  sniperMinAgeMin: 0,     // età minima del token per copiarlo (0 = filtro spento: copiamo anche i token appena nati, come il trader)
+  minLiqUsd: 1000,       // pool (PumpSwap/Raydium/…): liquidità DexScreener, entrambi i lati; un pool appena migrato da Pump.fun ha ~12 000 $
+  minCurveLiqUsd: 0,      // curva Pump.fun: SOL VERI dentro la curva × prezzo SOL (ciò che si può rivendere); la curva arriva al massimo a ~85 SOL
   copyPct: 5,             // % del contante per ogni copia
   maxOpen: 6,
   maxSlippageBps: 150,
@@ -70,7 +70,9 @@ function rulesOf(cfg) {
   if (cfg && typeof cfg.autoReplace === 'boolean') o.autoReplace = cfg.autoReplace;
   // slippage e impatto delle copie: mai più larghi delle regole del copytrading (1,5% / 3%), anche se i valori generali sono più alti
   if (cfg && cfg.slippageBps != null && Number.isFinite(Number(cfg.slippageBps))) o.maxSlippageBps = Math.min(RULES.maxSlippageBps, Number(cfg.slippageBps));
-  o.maxPriceImpactPct = Math.min(RULES.maxPriceImpactPct, o.maxPriceImpactPct);
+  // impatto massimo delle copie: 3% (le quote Jupiter sulla curva Pump.fun includono la commissione Pump.fun ~1,25%).
+  // Prima veniva letto per errore il valore generale degli spot (1%), più basso della sola commissione: bloccava ogni copia sulla curva.
+  o.maxPriceImpactPct = RULES.maxPriceImpactPct;
   o.maxSlippageBps = Math.min(RULES.maxSlippageBps, o.maxSlippageBps);
   if (cfg && cfg.maxOpen != null) o.maxOpen = Number(cfg.maxOpen);
   return o;
@@ -215,6 +217,7 @@ function plainReason(reason) {
   if ((m = s.match(/^pausa dopo l'ultima chiusura \((\d+) min\)/))) return `ho chiuso da poco questo token: aspetto ancora ${m[1]} min`;
   if (/^DexScreener non risponde/.test(s)) return 'non riesco a leggere prezzo e liquidità del token (DexScreener non risponde)';
   if ((m = s.match(/^liquidità (.+?) < (.+?)( \(curva Pump\.fun\))?$/))) return m[1] === 'sconosciuta' ? 'non si sa quanta liquidità ha il token: troppo rischioso' : `troppa poca liquidità${m[3] ? ' sulla curva Pump.fun' : ''} (${m[1]}, minimo ${m[2]})`;
+  if (/^curva Pump\.fun non standard/.test(s)) return 'è un tipo di curva Pump.fun diverso dal solito: non so calcolarne liquidità e prezzo, non rischio';
   if (/^token appena migrato/.test(s)) return 'il token è appena passato dalla curva Pump.fun a un pool che DexScreener non mostra ancora: aspetto';
   if ((m = s.match(/^token nato da (\d+) min/))) return `token troppo nuovo (nato da ${m[1]} min)`;
   if ((m = s.match(/^prezzo già \+(\d+)%/))) return `il prezzo era già salito del ${m[1]}% rispetto al suo acquisto`;
@@ -549,6 +552,7 @@ class Copy {
     let c = null;
     try { c = await Curve.readCurve(this.rpc, mint); this._src('rpc', true); } catch (err) { this._src('rpc', false, err.message); }
     const solUsd = this.e.market && this.e.market.usd ? this.e.market.usd(SOL) : null;
+    if (c && !c.complete && !c.standard) return { ...(dex || {}), venue: 'curve-odd', liqUsd: null };
     if (c && !c.complete && solUsd) {
       let ageMin = dex && dex.ageMin != null ? dex.ageMin : null;
       if (ageMin == null) { try { const a = await Curve.curveAgeMin(this.rpc, mint, now); ageMin = a == null ? null : typeof a === 'number' ? a : a.atLeast; } catch {} }
@@ -586,9 +590,15 @@ class Copy {
     if (mk.err) return this.skip(f, sw, mk.err);
     const sym = mk.symbol || shortAddr(sw.mint);
     const minLiq = mk.venue === 'curve' ? r.minCurveLiqUsd : r.minLiqUsd;
-    if (mk.venue === 'migrating') return this.skip(f, sw, 'token appena migrato dalla curva Pump.fun: il nuovo pool non è ancora su DexScreener', { symbol: sym });
-    if (mk.liqUsd == null || mk.liqUsd < minLiq) return this.skip(f, sw, `liquidità ${mk.liqUsd == null ? 'sconosciuta' : Math.round(mk.liqUsd).toLocaleString('it-IT') + ' $'} < ${minLiq.toLocaleString('it-IT')} $${mk.venue === 'curve' ? ' (curva Pump.fun)' : ''}`, { symbol: sym });
-    if (r.excludeSnipers && mk.ageMin != null && mk.ageMin < r.sniperMinAgeMin) return this.skip(f, sw, `token nato da ${mk.ageMin.toFixed(0)} min (< ${r.sniperMinAgeMin}): sniper`, { symbol: sym });
+    // liquidità non leggibile (curva non standard, token appena migrato, nessun pool): in SIM copiamo lo stesso, al prezzo della quote Jupiter;
+    // in REALE no. Restano comunque la via di vendita (anti-honeypot), i controlli anti-truffa e l'impatto massimo.
+    const unknownLiq = mk.venue === 'curve-odd' || mk.venue === 'migrating' || mk.liqUsd == null;
+    if (unknownLiq && cfg.mode !== 'SIM') {
+      if (mk.venue === 'curve-odd') return this.skip(f, sw, 'curva Pump.fun non standard (parametri o valuta diversi): non so calcolarne liquidità e prezzo', { symbol: sym });
+      if (mk.venue === 'migrating') return this.skip(f, sw, 'token appena migrato dalla curva Pump.fun: il nuovo pool non è ancora su DexScreener', { symbol: sym });
+    }
+    if (!(unknownLiq && cfg.mode === 'SIM') && (mk.liqUsd == null || mk.liqUsd < minLiq)) return this.skip(f, sw, `liquidità ${mk.liqUsd == null ? 'sconosciuta' : Math.round(mk.liqUsd).toLocaleString('it-IT') + ' $'} < ${minLiq.toLocaleString('it-IT')} $${mk.venue === 'curve' ? ' (curva Pump.fun)' : ''}`, { symbol: sym });
+    if (r.sniperMinAgeMin > 0 && mk.ageMin != null && mk.ageMin < r.sniperMinAgeMin) return this.skip(f, sw, `token nato da ${mk.ageMin.toFixed(0)} min (< ${r.sniperMinAgeMin}): sniper`, { symbol: sym });
     // inseguimento: prezzo attuale vs ingresso del trader (in $)
     const solUsd = e.market && e.market.usd ? e.market.usd(SOL) : null;
     const leaderUsd = sw.qty > 0 ? (((sw.solSpent || 0) * (solUsd || 0)) + (sw.usdSpent || 0)) / sw.qty : null;
@@ -596,8 +606,8 @@ class Copy {
     if (chase != null && chase > r.maxChasePct) return this.skip(f, sw, `prezzo già +${chase.toFixed(0)}% sopra l'ingresso del trader (max ${r.maxChasePct}%)`, { symbol: sym });
 
     const sf = await e.market.checkSafety(sw.mint, (x) => require('./chain').mintInfo(e.conn, x)).catch(() => null);
-    const bad = S.safetyRules(sf, cfg, false);
-    if (bad.length) return this.skip(f, sw, `controlli anti-truffa: ${bad.map((x) => x.label).join(', ')}`, { symbol: sym });
+    const bad = S.copyHoneypotRules(sf);
+    if (bad.length) return this.skip(f, sw, `controlli anti-truffa: ${[...new Set(bad.map((x) => x.label))].join(', ')}`, { symbol: sym });
 
     const eq = e.equity(); const cash = e.cash();
     const already = b.positions.filter((p) => p.copy && p.copy.wallet === f.wallet).reduce((a, p) => a + p.costBase, 0);
@@ -611,8 +621,13 @@ class Copy {
     const prevSlip = cfg.slippageBps; const prevImp = cfg.maxPriceImpactPct;
     cfg.slippageBps = r.maxSlippageBps; cfg.maxPriceImpactPct = r.maxPriceImpactPct;
     const px = mk.priceUsd || (e.market.usd && e.market.prices[sw.mint] ? e.market.usd(sw.mint) : null); // prezzo appena letto (pool o curva), non quello in cache
-    if (px && e.market.prices) e.market.prices[sw.mint] = { usd: px, ts: now };
-    const best = { m: sw.mint, s: { symbol: sym, decimals: (sf && sf.decimals) || 6 }, a: { atrPct: 2, last: px }, feat: ['copy'], side: 'LONG' };
+    let pxUse = px;
+    if (!pxUse) { // prezzo non leggibile (curva non standard…): lo ricaviamo dalla quote Jupiter reale per questa dimensione
+      try { const q = await jup.quote(e.base.mint, sw.mint, BigInt(Math.floor(size * 10 ** e.base.decimals)), r.maxSlippageBps); const out = Number(q.outAmount) / 10 ** ((sf && sf.decimals) || 6); const bu = e.market.usd ? e.market.usd(e.base.mint) || 1 : 1; if (out > 0) pxUse = (size * bu) / out; } catch {}
+      if (!pxUse) { cfg.slippageBps = prevSlip; cfg.maxPriceImpactPct = prevImp; return this.skip(f, sw, 'nessuna quote Jupiter per questo token: non si può comprare né rivendere', { symbol: sym }); }
+    }
+    if (pxUse && e.market.prices) e.market.prices[sw.mint] = { usd: pxUse, ts: now };
+    const best = { m: sw.mint, s: { symbol: sym, decimals: (sf && sf.decimals) || 6 }, a: { atrPct: 2, last: pxUse }, feat: ['copy'], side: 'LONG' };
     const n0 = b.positions.length;
     try {
       e.actx = { bot: 'copy' };

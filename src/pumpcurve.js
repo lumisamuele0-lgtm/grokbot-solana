@@ -21,7 +21,9 @@ function decodeCurve(buf) {
   if (!buf || buf.length < 49) return null;
   const u = (o) => Number(buf.readBigUInt64LE(o));
   const vTok = u(8) / 10 ** TOKEN_DECIMALS, vSol = u(16) / 1e9, realTok = u(24) / 10 ** TOKEN_DECIMALS, realSol = u(32) / 1e9;
-  return { vTok, vSol, realTok, realSol, supply: u(40) / 10 ** TOKEN_DECIMALS, complete: buf[48] === 1, priceSol: vTok > 0 ? vSol / vTok : null };
+  // curva standard: riserve virtuali = vere + 30 SOL e + 279,9 M token. Le varianti (altre valute, parametri diversi) non le interpretiamo.
+  const standard = Math.abs(vSol - realSol - 30) < 0.5 && Math.abs(vTok - realTok - 279.9e6) < 1e6;
+  return { vTok, vSol, realTok, realSol, supply: u(40) / 10 ** TOKEN_DECIMALS, complete: buf[48] === 1, standard, priceSol: vTok > 0 ? vSol / vTok : null };
 }
 
 // legge la curva; null se il token non è di Pump.fun

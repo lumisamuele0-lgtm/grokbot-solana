@@ -34,6 +34,18 @@ function safetyRules(sf, cfg, core) {
   return out;
 }
 
+// Copytrading (richiesta di Samuele: copiare gli stessi acquisti anche sui token appena nati): restano SOLO i controlli
+// «non si può rivendere» — autorità mint/freeze attive (il creatore può congelare o stampare), estensioni Token-2022 che
+// bloccano o tassano i trasferimenti — più la via di vendita su Jupiter (nel motore). Punteggio RugCheck e holder concentrati
+// (su una curva Pump.fun la curva stessa tiene quasi tutti i token) non bloccano le copie.
+function copyHoneypotRules(sf) {
+  if (!sf || sf.rpcError) return [{ key: 'DATA', label: 'autorità mint/freeze non verificabili' }];
+  const out = [];
+  if (sf.mintAuthority || sf.freezeAuthority) out.push({ key: 'AUTH', label: 'Mint/Freeze attivi' });
+  if (sf.token2022Ext) out.push({ key: 'T22', label: 'Token-2022 rischioso' });
+  return out;
+}
+
 function analyze(c1) {
   if (!c1 || c1.length < 60) return { ok: false, reason: 'Dati insufficienti', candles: c1 ? c1.length : 0 };
   const closes = c1.map((x) => x.c);
@@ -250,4 +262,4 @@ function reversion(c1) {
   return { ok: true, LONG: mk(1), SHORT: mk(-1), rsi: r, mid: m, lo, hi };
 }
 
-module.exports = { MAX_TRADE_PCT, exposureFit, reversion, effectiveStop, shortStopCap, exitLevels, exitPlan, filterRules, safetyRules, analyze, flowScore, riskPlan, sizePosition, checkLimits, exitCheck };
+module.exports = { copyHoneypotRules, MAX_TRADE_PCT, exposureFit, reversion, effectiveStop, shortStopCap, exitLevels, exitPlan, filterRules, safetyRules, analyze, flowScore, riskPlan, sizePosition, checkLimits, exitCheck };
