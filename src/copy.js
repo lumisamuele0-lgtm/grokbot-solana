@@ -310,7 +310,7 @@ class Copy {
   // ---------- controllo dei wallet: un unico lavoratore in sequenza (niente copie in parallelo che si pestano i piedi)
   // Il websocket è la via principale: avvisa appena un wallet seguito ha una transazione e lo controlliamo subito.
   // Il controllo periodico è la rete di sicurezza: ogni «pollSec» (2-3 s) per i wallet che il websocket NON sta coprendo
-  // (chiuso, non iscritto, muto), ogni 30 s per quelli coperti. Le chiamate sono distribuite (mai più di una ogni
+  // (chiuso, non iscritto, muto), ogni 15 s per quelli coperti. Le chiamate sono distribuite (mai più di una ogni
   // pollSec/numero di wallet) e, se l'RPC risponde 429, l'intervallo raddoppia (fino a 8×) e poi torna giù piano.
   startPoller() {
     if (this.pollerOn) return; this.pollerOn = true; this.pollMult = this.pollMult || 1; this.lastPollAt = this.lastPollAt || {}; this.urgent = this.urgent || new Set();
@@ -326,12 +326,15 @@ class Copy {
   stopPoller() { this.pollerOn = false; clearTimeout(this.pollTimer); }
   wsCovers(wallet, now = Date.now()) {
     const w = this.ws; if (!w || w.readyState !== 1 || !this.wsSubs || !this.wsSubs.has(wallet)) return false;
+    // il websocket ha «perso» una transazione di questo wallet (trovata dal controllo periodico senza avviso): per 15 min
+    // non ci fidiamo e torniamo al controllo veloce
+    if (this.wsMissAt && now - (this.wsMissAt[wallet] || 0) < 15 * 60000) return false;
     return !!this.wsAlive && now - this.wsAlive < 75000;
   }
   pollPlan(now = Date.now()) {
     const fl = this.followed(); const fast = Math.max(2, this.rules().pollSec) * 1000 * (this.pollMult || 1);
     const covered = fl.filter((f) => this.wsCovers(f.wallet, now)).length;
-    return { fastMs: fast, slowMs: Math.max(30000, fast), covered, total: fl.length, gapMs: Math.max(250, fast / Math.max(1, fl.length)), mult: this.pollMult || 1 };
+    return { fastMs: fast, slowMs: Math.max(15000, fast), covered, total: fl.length, gapMs: Math.max(250, fast / Math.max(1, fl.length)), mult: this.pollMult || 1 };
   }
   async _pollStep(now) {
     if (!this.canCopy(now)) { this.urgent.clear(); return 1000; }
@@ -339,9 +342,9 @@ class Copy {
     const plan = this.pollPlan(now);
     const retry = this.retryAt || {};
     for (const [w, t] of Object.entries(retry)) if (t <= now) { this.urgent.add(w); delete retry[w]; }
-    let f = null;
+    let f = null; let urgent = false;
     // 1) avvisi del websocket e transazioni da rileggere: subito
-    for (const w of this.urgent) { this.urgent.delete(w); f = fl.find((x) => x.wallet === w); if (f) break; }
+    for (const w of this.urgent) { this.urgent.delete(w); f = fl.find((x) => x.wallet === w); if (f) { urgent = true; break; } }
     // 2) altrimenti il wallet più «in ritardo», rispettando la distanza minima tra due controlli periodici
     if (!f) {
       if (now - (this.lastPeriodic || 0) < plan.gapMs) return Math.min(plan.gapMs - (now - (this.lastPeriodic || 0)), 1000);
@@ -355,15 +358,24 @@ class Copy {
       f = best; this.lastPeriodic = now;
     }
     this.lastPollAt[f.wallet] = now; this.polling = true;
-    const r429 = this.rpc.r429 || 0; let ok = true; let seen = 0;
+    const r429 = this.rpc.r429 || 0; let ok = true; let seen = 0; const covered = this.wsCovers(f.wallet, now);
     try { seen = (await this._pollWallet(f, now)) || 0; this.lastCheck = Date.now(); }
     catch (err) { ok = false; this.e.log('COPY', `${shortAddr(f.wallet)}: ${String(err.message || err).slice(0, 100)}`, 'warn'); }
     finally { this.polling = false; }
     // 429 o errore: rallentiamo; 20 controlli puliti di fila: torniamo verso il ritmo normale
     if (!ok || (this.rpc.r429 || 0) > r429) { this.pollMult = Math.min(8, (this.pollMult || 1) * 2); this.pollClean = 0; }
     else if ((this.pollMult || 1) > 1 && ++this.pollClean >= 20) { this.pollMult = Math.max(1, this.pollMult / 2); this.pollClean = 0; }
+    // websocket «coperto» ma la transazione l'ha trovata il controllo periodico, senza avviso negli ultimi 90 s: è un buco
+    if (seen && !urgent && covered && !(now - ((this.wsNotifAt || {})[f.wallet] || 0) < 90000)) this._wsMissed(f.wallet, now);
     if (!seen && this.lastCheck) this._quiet(this.lastCheck);
     return this.urgent.size ? 0 : 100;
+  }
+  _wsMissed(wallet, now = Date.now()) {
+    this.wsMissAt = this.wsMissAt || {}; this.wsMissAt[wallet] = now;
+    const ws = this.sources.ws || (this.sources.ws = {}); ws.missed = (ws.missed || 0) + 1; ws.lastMiss = now;
+    // 3 buchi dalla connessione: riconnessione con iscrizioni nuove
+    this.wsMissSinceOpen = (this.wsMissSinceOpen || 0) + 1;
+    if (this.wsMissSinceOpen >= 3 && this.ws) { this.wsSwitch = (this.wsSwitch || 0) + 1; this.wsTry = 0; ws.lastErr = 'il websocket non avvisa: mi riconnetto'; try { this.ws.close(); } catch { /* */ } }
   }
   _tset(w, o) { const s = this.e.st.copy; if (!s.tstate || typeof s.tstate !== 'object') s.tstate = {}; s.tstate[w] = { ...(s.tstate[w] || {}), ...o }; }
   uname(f) { return (f && (f.username || shortAddr(f.wallet))) || '?'; }
@@ -771,13 +783,15 @@ class Copy {
 
   // ---- websocket (logsSubscribe «mentions») sul RPC pubblico: avvisa subito; se cade si torna al solo controllo periodico
   // websocket con battito: ogni 20 s una richiesta innocua (logsUnsubscribe di un id inesistente) a cui il server deve
-  // rispondere; se per 45 s non arriva nulla lo chiudiamo e ci riconnettiamo (prima dopo 2 s, poi sempre più piano fino a 60 s,
-  // alternando i due endpoint gratuiti). A ogni riconnessione ci re-iscriviamo a tutti i wallet seguiti.
+  // rispondere; se per 45 s non arriva nulla lo chiudiamo e ci riconnettiamo (prima dopo 2 s, poi sempre più piano fino a 60 s).
+  // A ogni riconnessione ci re-iscriviamo a tutti i wallet seguiti. Se il controllo periodico trova transazioni che il
+  // websocket non ha segnalato, quel wallet torna al controllo veloce per 15 min; dopo 3 buchi ci riconnettiamo da capo.
   wsStart(url) {
     if (this.ws || process.env.NO_COPY_WS === '1') return;
     this.wsStopped = false;
-    const urls = ['wss://api.mainnet-beta.solana.com', 'wss://solana-rpc.publicnode.com'];
-    if (!url) url = urls[Math.floor((this.wsTry || 0) / 2) % urls.length];
+    // solo api.mainnet-beta: il websocket gratuito di publicnode non accetta logsSubscribe (provato il 30/11/2026)
+    const urls = ['wss://api.mainnet-beta.solana.com'];
+    if (!url) url = urls[(Math.floor((this.wsTry || 0) / 2) + (this.wsSwitch || 0)) % urls.length];
     const WS = globalThis.WebSocket || (() => { try { return require('ws'); } catch { return null; } })();
     if (!WS) { this._src('ws', false, 'websocket non disponibile'); return; }
     this.wsUrl = url; this.wsTry = (this.wsTry || 0) + 1;
@@ -787,7 +801,7 @@ class Copy {
     this.wsNextId = () => id++;
     const hb = new Set();
     sock.onopen = () => {
-      this.wsTry = 0; this.wsAlive = Date.now(); this.wsOpens = (this.wsOpens || 0) + 1;
+      this.wsTry = 0; this.wsAlive = Date.now(); this.wsOpens = (this.wsOpens || 0) + 1; this.wsMissSinceOpen = 0; this.wsMissAt = {};
       this.sources.ws = { ...this.sources.ws, ok: true, lastOk: Date.now(), lastErr: null, url: url.replace(/^wss:\/\//, ''), reconnects: Math.max(0, this.wsOpens - 1) };
       this.wsSync();
       clearInterval(this.wsHb);
@@ -807,7 +821,7 @@ class Copy {
       if (d.method === 'logsNotification') {
         const sub = d.params && d.params.subscription; const v = d.params && d.params.result && d.params.result.value;
         const w = [...this.wsSubs.entries()].find((x) => x[1] === sub); if (!w || !v || v.err) return;
-        this.sources.ws.lastOk = Date.now(); this.sources.ws.events = (this.sources.ws.events || 0) + 1;
+        this.sources.ws.lastOk = Date.now(); this.sources.ws.events = (this.sources.ws.events || 0) + 1; (this.wsNotifAt || (this.wsNotifAt = {}))[w[0]] = Date.now();
         setTimeout(() => this.pollNow(w[0]).catch(() => {}), 400); // la transazione dev'essere leggibile via RPC
       }
     };

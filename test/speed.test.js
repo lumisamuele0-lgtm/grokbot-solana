@@ -65,7 +65,7 @@ test('cursore: una transazione appena confermata ma non ancora leggibile non va 
   assert.strictEqual(e.st.copy.cursors[W], 's2'); assert.deepStrictEqual(seen, ['s1', 's2', 's2']);
 });
 
-test('lavoratore: ogni 3 s i wallet non coperti dal websocket, ogni 30 s quelli coperti; chiamate distribuite; 429 → rallenta', async () => {
+test('lavoratore: ogni 3 s i wallet non coperti dal websocket, ogni 15 s quelli coperti; chiamate distribuite; 429 → rallenta', async () => {
   const e = mk(); e.copy.follow(W2); e.copy.whyIdle = () => ({ level: 'ok' });
   const polled = []; e.copy._pollWallet = async (f) => { polled.push(f.wallet); return 0; };
   e.copy.pollMult = 1; e.copy.lastPollAt = {}; e.copy.urgent = new Set(); e.copy.rpc.r429 = 0;
@@ -120,4 +120,20 @@ test('copia sulla curva Pump.fun standard: nessuna seconda quote di vendita (il 
     const p = await e.copy._onLeaderBuy(e.copy.followed()[0], { side: 'BUY', mint: M, qty: 1000, sig: 'c1', t: Date.now() - 1000 }, Date.now());
     assert.ok(p && p.copy); assert.deepStrictEqual(ins, [USDC]);
   } finally { jup.quote = real; }
+});
+
+test('websocket che non avvisa: se il controllo periodico trova una transazione senza avviso, quel wallet torna al ritmo veloce', async () => {
+  const e = mk(); e.copy.whyIdle = () => ({ level: 'ok' });
+  e.copy.pollMult = 1; e.copy.lastPollAt = {}; e.copy.urgent = new Set(); e.copy.rpc.r429 = 0;
+  e.copy.ws = { readyState: 1, close() {} }; e.copy.wsSubs = new Map([[W, 7]]); e.copy.wsAlive = Date.now();
+  const now = Date.now(); assert.strictEqual(e.copy.wsCovers(W, now), true);
+  e.copy._pollWallet = async () => 1; // transazione nuova trovata dal controllo periodico, nessun avviso
+  await e.copy._pollStep(now);
+  assert.strictEqual(e.copy.wsCovers(W, now + 1000), false, 'non più considerato coperto');
+  assert.strictEqual(e.copy.sources.ws.missed, 1);
+  // con un avviso recente invece è tutto normale
+  const e2 = mk(); e2.copy.whyIdle = () => ({ level: 'ok' }); e2.copy.pollMult = 1; e2.copy.lastPollAt = {}; e2.copy.urgent = new Set(); e2.copy.rpc.r429 = 0;
+  e2.copy.ws = { readyState: 1 }; e2.copy.wsSubs = new Map([[W, 7]]); e2.copy.wsAlive = Date.now(); e2.copy.wsNotifAt = { [W]: Date.now() };
+  e2.copy._pollWallet = async () => 1; await e2.copy._pollStep(Date.now());
+  assert.strictEqual(e2.copy.wsCovers(W, Date.now()), true);
 });
