@@ -314,3 +314,15 @@ In cima alla Home c'è una casella che spiega, in parole semplici e aggiornata o
 - **gli ultimi 10 avvenimenti** con ora (Roma) e colore: acquisto/vendita visti, operazione che non è una compravendita, copia fatta, acquisto saltato con il motivo (liquidità bassa, token troppo nuovo, prezzo già salito, trader escluso…), presa di profitto, stop, uscita insieme al trader, trader sostituito, nessuna operazione nuova da 10 minuti.
 
 Il diario tiene gli ultimi 200 avvenimenti, è salvato nello stato (resta dopo un riavvio) e compare anche in `/api/report` (`copy.activity`, ultimi 30).
+
+## 9i. Token sulla curva Pump.fun (dalla cache v37)
+
+I trader seguiti comprano quasi sempre token **ancora sulla curva di Pump.fun** (38 acquisti su 40 di gar0u il 30/11): DexScreener per questi token non dà la liquidità, quindi prima venivano tutti scartati («liquidità sconosciuta»).
+
+- Ora il bot legge **la curva on-chain** (account `bonding-curve` del programma Pump.fun, RPC gratuito): **liquidità = SOL veri dentro la curva × prezzo SOL** (quello che si può davvero rivendere), prezzo dalle riserve virtuali, età da DexScreener o dalla prima firma della curva.
+- Token già **migrati** (PumpSwap, Raydium): liquidità e prezzo da DexScreener come prima. Se la curva risulta completata ma il pool non è ancora su DexScreener, il motivo lo dice.
+- **Soglie predefinite** (modificabili in Impostazioni): curva **1.000 $** (la curva arriva al massimo a ~85 SOL ≈ 6.000 $ con SOL a 70 $, poi migra: una soglia di 8-10.000 $ bloccherebbe il 100% dei token sulla curva); pool **10.000 $** (prima 20.000 $; un pool appena migrato ne ha circa 12.000 $).
+- In SIMULAZIONE il prezzo d'acquisto viene dalle quote reali di Jupiter, che sulla curva includono la commissione Pump.fun (~1,25%) e lo slittamento: verificato con il calcolo diretto sulla curva (scarto < 0,5%).
+- Nel diario ogni token è indicato con simbolo **e indirizzo breve** (es. `$CTC (5345…pump)`): molti token Pump.fun hanno lo stesso simbolo.
+- Il filtro età (15 minuti) non è stato toccato: su 37 acquisti di gar0u con età nota, 20 erano su token più giovani di 15 minuti.
+- Analisi ripetibile: `node tools/copy-replay/curve-audit.js <wallet>`.

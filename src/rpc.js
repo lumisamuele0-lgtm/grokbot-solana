@@ -37,6 +37,7 @@ class ReadRpc {
     throw lastErr || new Error('RPC non raggiungibile');
   }
   signatures(wallet, { limit = 100, until, before } = {}) { const o = { limit }; if (until) o.until = until; if (before) o.before = before; return this.call('getSignaturesForAddress', [wallet, o]); }
+  account(addr) { return this.call('getAccountInfo', [addr, { encoding: 'base64', commitment: 'confirmed' }]); }
   tx(sig) { return this.call('getTransaction', [sig, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 1, commitment: 'confirmed' }]); }
   status() { return { ok: !!this.lastOk && (!this.lastErr || this.lastOk > Date.now() - 120000), lastOk: this.lastOk, lastErr: this.lastErr, calls: this.calls, errors: this.errors, endpoints: this.endpoints.map(host) }; }
 }

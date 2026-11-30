@@ -13,7 +13,7 @@ const MEME = 'Meme111111111111111111111111111111111111111';
 test('regole predefinite: 14 giorni, 5% per copia, liquidità 20k, sniper esclusi, esci col trader', () => {
   assert.strictEqual(RULES.minDays, 14);
   assert.strictEqual(RULES.copyPct, 5);
-  assert.strictEqual(RULES.minLiqUsd, 20000);
+  assert.strictEqual(RULES.minLiqUsd, 10000); assert.strictEqual(RULES.minCurveLiqUsd, 1000);
   assert.strictEqual(RULES.excludeSnipers, true);
   assert.strictEqual(RULES.exitWhenLeaderExits, true);
   assert.strictEqual(RULES.maxExposurePerTraderPct, 25);

@@ -57,7 +57,7 @@ test('diario: avvio, osservazione, operazione non-swap, acquisto visto e copiato
     seq = [[{ signature: 'b1' }]]; txs = { b1: txBuy() };
     await e.copy._pollWallet(f, Date.now());
     const kinds = e.st.copy.activity.slice(0, 2).map((a) => a.kind); assert.deepStrictEqual(kinds, ['copy', 'seen-buy']);
-    assert.match(e.st.copy.activity[1].text, /^gar0u ha comprato un token per 1,00 SOL/);
+    assert.match(e.st.copy.activity[1].text, /^gar0u ha comprato il token Copy…1111 per 1,00 SOL/);
     assert.match(e.st.copy.activity[0].text, /^Ho copiato gar0u: ho comprato .* di \$COPY/);
     assert.match(e.copy.activityView().now.text, /^Ho copiato gar0u/);
     assert.match(e.copy.activityView().traders[0].doing, /copia aperta su \$COPY/);
@@ -66,7 +66,7 @@ test('diario: avvio, osservazione, operazione non-swap, acquisto visto e copiato
     e.market.prices[M] = { usd: 0.0125, ts: Date.now() }; e.book.cooldown = {};
     const p = e.book.positions[0]; e.book.positions = []; // per non avere «ce l'ho già»
     await e.copy._onLeaderBuy(f, { side: 'BUY', mint: M, qty: 10000, solSpent: 1, sig: 's2', t: Date.now() }, Date.now());
-    assert.match(e.st.copy.activity[0].text, /^Non ho copiato gar0u su \$COPY: il prezzo era già salito del 25% rispetto al suo acquisto$/);
+    assert.match(e.st.copy.activity[0].text, /^Non ho copiato gar0u su \$COPY \(Copy…1111\): il prezzo era già salito del 25% rispetto al suo acquisto$/);
     e.book.positions = [p];
     // presa di profitto e uscita col trader
     e.market.prices[M] = { usd: 0.0135, ts: Date.now() }; e.lastPriceOk = Date.now();

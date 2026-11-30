@@ -8,6 +8,7 @@
 // Phantom non pubblica una classifica di trader: non inventiamo numeri «Phantom». In interfaccia la fonte è «Pump.fun»
 // oppure «on-chain» (solo ciò che abbiamo letto dal RPC).
 const { fetchJson, clamp, uid, sleep } = require('./util');
+const Curve = require('./pumpcurve');
 const S = require('./strategy');
 const { SOL, USDC } = require('./tokens');
 const jup = require('./jupiter');
@@ -31,7 +32,8 @@ const RULES = {
   maxTradesPerDay: 40,    // oltre = troppo frequente, probabilmente un bot
   excludeSnipers: true,   // niente token nati da meno di sniperMinAgeMin minuti
   sniperMinAgeMin: 15,
-  minLiqUsd: 20000,
+  minLiqUsd: 10000,       // pool (PumpSwap/Raydium/…): liquidità DexScreener, entrambi i lati; un pool appena migrato da Pump.fun ha ~12 000 $
+  minCurveLiqUsd: 1000,   // curva Pump.fun: SOL VERI dentro la curva × prezzo SOL (ciò che si può rivendere); la curva arriva al massimo a ~85 SOL
   copyPct: 5,             // % del contante per ogni copia
   maxOpen: 6,
   maxSlippageBps: 150,
@@ -212,7 +214,8 @@ function plainReason(reason) {
   if ((m = s.match(/^trader escluso dai filtri: (.*)$/))) return `trader escluso: ${plainIssue(m[1])}`;
   if ((m = s.match(/^pausa dopo l'ultima chiusura \((\d+) min\)/))) return `ho chiuso da poco questo token: aspetto ancora ${m[1]} min`;
   if (/^DexScreener non risponde/.test(s)) return 'non riesco a leggere prezzo e liquidità del token (DexScreener non risponde)';
-  if ((m = s.match(/^liquidità (.+?) < (.+)$/))) return m[1] === 'sconosciuta' ? 'non si sa quanta liquidità ha il token: troppo rischioso' : `troppa poca liquidità (${m[1]}, minimo ${m[2]})`;
+  if ((m = s.match(/^liquidità (.+?) < (.+?)( \(curva Pump\.fun\))?$/))) return m[1] === 'sconosciuta' ? 'non si sa quanta liquidità ha il token: troppo rischioso' : `troppa poca liquidità${m[3] ? ' sulla curva Pump.fun' : ''} (${m[1]}, minimo ${m[2]})`;
+  if (/^token appena migrato/.test(s)) return 'il token è appena passato dalla curva Pump.fun a un pool che DexScreener non mostra ancora: aspetto';
   if ((m = s.match(/^token nato da (\d+) min/))) return `token troppo nuovo (nato da ${m[1]} min)`;
   if ((m = s.match(/^prezzo già \+(\d+)%/))) return `il prezzo era già salito del ${m[1]}% rispetto al suo acquisto`;
   if ((m = s.match(/^controlli anti-truffa: (.*)$/))) return `il token non ha passato i controlli anti-truffa (${m[1]})`;
@@ -231,6 +234,8 @@ function plainExit(reason) {
   if (/^Il trader .* ha venduto/.test(s)) return 'il trader ha venduto, esco anche io';
   return s.replace(/ · \d+ pres[ae] parzial[ei]$/, '');
 }
+// $SIMBOLO (abcd…pump): molti token Pump.fun hanno lo stesso simbolo (copie dello stesso tema), l'indirizzo breve li distingue
+const tokLabel = (sym, mint) => { const s = String(sym || ''); const sh = mint ? shortAddr(mint) : ''; return !s || s === sh ? (sh || '?') : `$${s}${sh ? ` (${sh})` : ''}`; };
 const fmtSol = (x) => (x >= 1 ? x.toFixed(2) : x >= 0.01 ? x.toFixed(3) : x.toPrecision(2)).replace('.', ',');
 
 class Copy {
@@ -267,7 +272,7 @@ class Copy {
     const s = this.e.st.copy; const it = { t: Date.now(), wallet: f.wallet, user: f.username || shortAddr(f.wallet), mint: sw && sw.mint, symbol: (extra.symbol) || (sw && sw.mint ? shortAddr(sw.mint) : null), reason, lagSec: sw && sw.t ? Math.round((Date.now() - sw.t) / 1000) : null };
     s.skips.unshift(it); if (s.skips.length > 40) s.skips.length = 40;
     this.e.log('COPY', `non copio ${it.symbol || ''} di ${it.user}: ${reason}`);
-    this.act('skip', `Non ho copiato ${it.user}${extra.symbol ? ` su $${extra.symbol}` : ''}: ${plainReason(reason)}`, { wallet: f.wallet, symbol: extra.symbol || null });
+    this.act('skip', `Non ho copiato ${it.user}${extra.symbol ? ` su ${tokLabel(extra.symbol, it.mint)}` : ''}: ${plainReason(reason)}`, { wallet: f.wallet, symbol: extra.symbol || null, mint: it.mint || null });
     return null;
   }
   // «Cosa sta facendo adesso»: diario in parole semplici (ultimi 200, salvato nello stato)
@@ -508,11 +513,11 @@ class Copy {
       if (sw.side === 'SELL') {
         const held = this.e.book.positions.some((p) => p.copy && p.copy.wallet === f.wallet && p.mint === sw.mint);
         const pct = Math.round((sw.sellPct != null ? sw.sellPct : 1) * 100);
-        this.act('seen-sell', `${this.uname(f)} ha venduto ${pct >= 90 ? 'tutto' : `il ${pct}%`} di un token${held ? (this.rules().exitWhenLeaderExits ? ': vendo anche io la stessa parte' : '') : ' che non avevo copiato: niente da fare'}`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
+        this.act('seen-sell', `${this.uname(f)} ha venduto ${pct >= 90 ? 'tutto' : `il ${pct}%`} del token ${shortAddr(sw.mint)}${held ? (this.rules().exitWhenLeaderExits ? ': vendo anche io la stessa parte' : '') : ' che non avevo copiato: niente da fare'}`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
         await this._onLeaderSell(f, sw, now);
       } else if (sw.side === 'BUY') {
         const amt = sw.solSpent > 0 ? `${fmtSol(sw.solSpent)} SOL` : sw.usdSpent > 0 ? `${sw.usdSpent.toFixed(2).replace('.', ',')} $` : null;
-        this.act('seen-buy', `${this.uname(f)} ha comprato un token${amt ? ` per ${amt}` : ''}: controllo se posso copiarlo`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
+        this.act('seen-buy', `${this.uname(f)} ha comprato il token ${shortAddr(sw.mint)}${amt ? ` per ${amt}` : ''}: controllo se posso copiarlo`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
         await this._onLeaderBuy(f, sw, Date.now());
       }
     }
@@ -532,6 +537,26 @@ class Copy {
         else if (pct >= 0.05) { await this.e.sellPosition(p, pct, `Il trader ${f.username || shortAddr(f.wallet)} ha venduto il ${Math.round(pct * 100)}%`, null, 'cl'); this.act('leader-exit', `${this.uname(f)} ha venduto il ${Math.round(pct * 100)}% di $${p.symbol}: ho venduto anche io il ${Math.round(pct * 100)}% della copia`, { wallet: f.wallet, symbol: p.symbol }); }
       } catch (err) { this.e.log('COPY', `chiusura: ${err.message}`, 'warn'); }
     }
+  }
+
+  // Prezzo, liquidità ed età del token: DexScreener per i pool; per i token ancora sulla curva Pump.fun (DexScreener non dà
+  // liquidità) leggiamo la curva on-chain: liquidità = SOL veri nella curva × prezzo SOL, prezzo = riserve virtuali.
+  async market(mint, now = Date.now()) {
+    let dex = null; let dexErr = null;
+    try { dex = await this.tokenMarket(mint); this._src('dexscreener', true); } catch (err) { dexErr = err; this._src('dexscreener', false, err.message); }
+    const pooled = dex && dex.liqUsd != null && dex.dex !== 'pumpfun';
+    if (pooled) return { ...dex, venue: 'pool' };
+    let c = null;
+    try { c = await Curve.readCurve(this.rpc, mint); this._src('rpc', true); } catch (err) { this._src('rpc', false, err.message); }
+    const solUsd = this.e.market && this.e.market.usd ? this.e.market.usd(SOL) : null;
+    if (c && !c.complete && solUsd) {
+      let ageMin = dex && dex.ageMin != null ? dex.ageMin : null;
+      if (ageMin == null) { try { const a = await Curve.curveAgeMin(this.rpc, mint, now); ageMin = a == null ? null : typeof a === 'number' ? a : a.atLeast; } catch {} }
+      return { venue: 'curve', liqUsd: c.realSol * solUsd, priceUsd: c.priceSol * solUsd, ageMin, symbol: (dex && dex.symbol) || null, name: (dex && dex.name) || null, curve: { realSol: +c.realSol.toFixed(3), vSol: +c.vSol.toFixed(3), progressPct: +Math.min(100, (c.realSol / 85) * 100).toFixed(0) }, dex: 'pumpfun' };
+    }
+    if (c && c.complete && !pooled) return { ...(dex || {}), venue: 'migrating' };
+    if (dex) return { ...dex, venue: 'pool' };
+    return { err: `DexScreener non risponde: ${String((dexErr && dexErr.message) || 'errore').slice(0, 60)}` };
   }
 
   async _onLeaderBuy(f, sw, now) {
@@ -557,10 +582,12 @@ class Copy {
     const cd = b.cooldown[`${f.wallet}:${sw.mint}`] || b.cooldown[sw.mint];
     if (cd && cd > now) return this.skip(f, sw, `pausa dopo l'ultima chiusura (${Math.ceil((cd - now) / 60000)} min)`);
 
-    let mk; try { mk = await this.tokenMarket(sw.mint); this._src('dexscreener', true); }
-    catch (err) { this._src('dexscreener', false, err.message); return this.skip(f, sw, `DexScreener non risponde: ${String(err.message).slice(0, 60)}`); }
+    const mk = await this.market(sw.mint);
+    if (mk.err) return this.skip(f, sw, mk.err);
     const sym = mk.symbol || shortAddr(sw.mint);
-    if (mk.liqUsd == null || mk.liqUsd < r.minLiqUsd) return this.skip(f, sw, `liquidità ${mk.liqUsd == null ? 'sconosciuta' : Math.round(mk.liqUsd).toLocaleString('it-IT') + ' $'} < ${r.minLiqUsd.toLocaleString('it-IT')} $`, { symbol: sym });
+    const minLiq = mk.venue === 'curve' ? r.minCurveLiqUsd : r.minLiqUsd;
+    if (mk.venue === 'migrating') return this.skip(f, sw, 'token appena migrato dalla curva Pump.fun: il nuovo pool non è ancora su DexScreener', { symbol: sym });
+    if (mk.liqUsd == null || mk.liqUsd < minLiq) return this.skip(f, sw, `liquidità ${mk.liqUsd == null ? 'sconosciuta' : Math.round(mk.liqUsd).toLocaleString('it-IT') + ' $'} < ${minLiq.toLocaleString('it-IT')} $${mk.venue === 'curve' ? ' (curva Pump.fun)' : ''}`, { symbol: sym });
     if (r.excludeSnipers && mk.ageMin != null && mk.ageMin < r.sniperMinAgeMin) return this.skip(f, sw, `token nato da ${mk.ageMin.toFixed(0)} min (< ${r.sniperMinAgeMin}): sniper`, { symbol: sym });
     // inseguimento: prezzo attuale vs ingresso del trader (in $)
     const solUsd = e.market && e.market.usd ? e.market.usd(SOL) : null;
@@ -583,7 +610,7 @@ class Copy {
 
     const prevSlip = cfg.slippageBps; const prevImp = cfg.maxPriceImpactPct;
     cfg.slippageBps = r.maxSlippageBps; cfg.maxPriceImpactPct = r.maxPriceImpactPct;
-    const px = e.market.usd && e.market.prices[sw.mint] ? e.market.usd(sw.mint) : mk.priceUsd;
+    const px = mk.priceUsd || (e.market.usd && e.market.prices[sw.mint] ? e.market.usd(sw.mint) : null); // prezzo appena letto (pool o curva), non quello in cache
     if (px && e.market.prices) e.market.prices[sw.mint] = { usd: px, ts: now };
     const best = { m: sw.mint, s: { symbol: sym, decimals: (sf && sf.decimals) || 6 }, a: { atrPct: 2, last: px }, feat: ['copy'], side: 'LONG' };
     const n0 = b.positions.length;
@@ -596,7 +623,7 @@ class Copy {
       p.copy = { wallet: f.wallet, username: f.username, sig: sw.sig, source: 'pumpfun', leaderUsd, chasePct: chase != null ? +chase.toFixed(1) : null, lagSec: Math.round(lag) };
       p.bot = 'copy';
       const st = this.statsOf(f.wallet); st.copied++; st.lagSum = (st.lagSum || 0) + lag; this.e.st.copy.stats[f.wallet] = st;
-      this.act('copy', `Ho copiato ${this.uname(f)}: ho comprato ${e.fmtBase(p.costBase)} di $${p.symbol} (${Math.round(lag)} s dopo di lui${chase != null ? `, prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1).replace('.', ',')}% rispetto al suo` : ''})`, { wallet: f.wallet, symbol: p.symbol });
+      this.act('copy', `Ho copiato ${this.uname(f)}: ho comprato ${e.fmtBase(p.costBase)} di ${tokLabel(p.symbol, p.mint)}${mk.venue === 'curve' ? ' sulla curva Pump.fun' : ''} (${Math.round(lag)} s dopo di lui${chase != null ? `, prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1).replace('.', ',')}% rispetto al suo` : ''})`, { wallet: f.wallet, symbol: p.symbol });
       this.event('copy', `copiato ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(lag)} s${chase != null ? ` · prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1)}% vs trader` : ''}`, { symbol: p.symbol });
       this.e.log('COPY', `copiato acquisto di ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(lag)} s`);
       this.e.save();

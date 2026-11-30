@@ -25,17 +25,17 @@ const { SOL, USDC } = require('../../src/tokens');
   const { W, sw } = found;
   console.log(`Acquisto vero: ${W.slice(0, 6)}… ha comprato ${sw.mint} il ${new Date(sw.t).toISOString()} · ${sw.solSpent.toFixed(4)} SOL · tx ${sw.sig}`);
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbreplay-'));
-  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ budget: 1000, baseCurrency: 'USDC', mode: 'SIM' }));
+  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ budget: Number(process.env.BUDGET || 100), baseCurrency: 'USDC', mode: 'SIM' }));
   const e = new Engine({ dataDir: d, keystore: new Keystore(path.join(d, 'w.json')) });
   e.refreshBalances = async () => {};
   await e.market.refreshPrices([SOL, USDC, sw.mint]); e.lastPriceOk = Date.now(); e.cfg.trading = true;
   const f = e.copy.follow(W) && e.copy.followed()[0];
   const now = Date.now(); const replay = { ...sw, t: now }; // ritardo azzerato solo per la prova: il resto (prezzo, liquidità, sicurezza, quote) è reale
   const run = async (label) => { const p = await e.copy._onLeaderBuy(f, replay, now); console.log(`${label}: ${p ? `COPIATO $${p.symbol} · ${p.costBase.toFixed(2)} USDC · prezzo ${p.copy.chasePct}% vs trader · stop ${p.slPct}% · parziale a +${e.copy.rules().partialPct}%` : `non copiato → ${e.st.copy.skips[0] && e.st.copy.skips[0].reason}`}`); return p; };
-  console.log('DexScreener:', JSON.stringify(await e.copy.tokenMarket(sw.mint)));
+  console.log('Mercato (DexScreener o curva Pump.fun on-chain):', JSON.stringify(await e.copy.market(sw.mint)));
   let p = await run('Regole predefinite');
   if (!p && /sopra l'ingresso|liquidità|nato da/.test((e.st.copy.skips[0] || {}).reason || '')) {
-    e.cfg.maxChasePct = 100; e.cfg.minLiqUsd = 1000; e.cfg.excludeSnipers = false; e.cfg.slPct = 60;
+    e.cfg.maxChasePct = 100; e.cfg.minLiqUsd = 1000; e.cfg.minCurveLiqUsd = 100; e.cfg.excludeSnipers = false; e.cfg.slPct = 60;
     p = await run('Prova del percorso di esecuzione (filtri prezzo/liquidità allentati solo qui)');
   }
   if (p) {
@@ -45,6 +45,7 @@ const { SOL, USDC } = require('../../src/tokens');
     await e.copy._onLeaderSell(f, { side: 'SELL', mint: sw.mint, sellPct: 1 }, Date.now());
     const tr = e.book.trades[0]; console.log(tr ? `Chiusa: ${tr.reason} · PnL ${tr.pnl.toFixed(3)} USDC (quote Jupiter reali, simulato)` : 'non chiusa');
   }
+  console.log('Diario («Cosa sta facendo adesso»):'); (e.st.copy.activity || []).slice().reverse().forEach((a) => console.log('  ·', a.kind, a.text));
   console.log('Fonti:', JSON.stringify(Object.fromEntries(Object.entries(e.copy.view().sources).map(([k, v]) => [k, v.ok]))));
   e.stop(); process.exit(0);
 })().catch((err) => { console.error(err); process.exit(1); });
