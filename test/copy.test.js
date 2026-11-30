@@ -188,6 +188,6 @@ test('impostazioni copytrading: limiti applicati (copia ≤ 20%, stop 5–60%) e
   assert.deepStrictEqual(C.LIMITS.copyPct, [0.5, 20]); assert.deepStrictEqual(C.LIMITS.slPct, [5, 60]);
   assert.strictEqual(C.sanitize({ copyPct: 90 }, C.DEFAULTS).copyPct, 20); assert.strictEqual(C.sanitize({ minLiqUsd: -5 }, C.DEFAULTS).minLiqUsd, 0);
   const e = mkCopyEngine(); let polls = 0; e.copy._pollWallet = async () => { polls++; }; e.copy.refreshBoard = async () => []; e.copy.boardAt = Date.now();
-  const t0 = Date.now(); await e.copy.tick(t0); await e.copy.tick(t0 + 5000); assert.strictEqual(polls, 1, 'non più spesso di pollSec');
+  const t0 = Date.now(); await e.copy.tick(t0); await e.copy.tick(t0 + 1000); assert.strictEqual(polls, 1, 'non più spesso di pollSec');
   await e.copy.tick(t0 + 21000); assert.strictEqual(polls, 2);
 });

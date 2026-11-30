@@ -107,14 +107,17 @@ class Market {
   }
   needsBackfill(mint, maxAgeMs = 15 * 60000) { return !this.candleTs[mint] || Date.now() - this.candleTs[mint] > maxAgeMs; }
 
-  async checkSafety(mint, chainMintInfo) {
+  // opts.rug === false: solo autorità mint/freeze e Token-2022 (basta alle copie, che non guardano RugCheck): più veloce
+  async checkSafety(mint, chainMintInfo, opts = {}) {
+    const wantRug = opts.rug !== false;
     const c = this.safety[mint];
-    if (c && Date.now() - c.ts < 30 * 60000) return c;
+    if (c && Date.now() - c.ts < 30 * 60000 && (!wantRug || !c.rugSkipped)) return c;
     const out = { ts: Date.now(), rugScore: null, danger: [], holderRisk: false, mintAuthority: null, freezeAuthority: null, token2022Ext: false, risks: [] };
     try {
       const mi = await chainMintInfo(mint);
       out.mintAuthority = mi.mintAuthority; out.freezeAuthority = mi.freezeAuthority; out.token2022Ext = mi.risky2022.length > 0; out.decimals = mi.decimals; // gitleaks:allow (falso positivo: nessun segreto)
     } catch (e) { out.rpcError = e.message; }
+    if (!wantRug) { out.rugSkipped = true; if (out.rpcError) out.ts = Date.now() - 29 * 60000; this.safety[mint] = out; return out; }
     try {
       const r = await rq(() => fetchJson(`https://api.rugcheck.xyz/v1/tokens/${mint}/report/summary`, { retries: 1 }));
       out.rugScore = r.score_normalised ?? null;

@@ -176,12 +176,13 @@ class Engine extends EventEmitter {
     // statistiche calcolate dei trader (RPC gratuito, poche alla volta) e websocket per i seguiti
     if (process.env.NO_COPY_SCORE !== '1') { setTimeout(() => this.copy.scoreRound(4).catch(() => {}), 20000); every(4 * 60000, () => this.copy.scoreRound(3).catch(() => {})); }
     if (process.env.NO_COPY_WS !== '1') setTimeout(() => this.copy.wsStart(), 3000);
+    if (process.env.NO_COPY_POLLER !== '1') setTimeout(() => this.copy.startPoller(), 4000);
     if (process.env.BOT_WALLET_PASSWORD && this.ks.exists()) {
       try { this.ks.unlock(process.env.BOT_WALLET_PASSWORD); this.log('SISTEMA', 'Portafoglio del bot sbloccato da variabile d\'ambiente'); } catch (e) { this.log('SISTEMA', `Sblocco automatico fallito: ${e.message}`, 'error'); }
     }
     if (process.env.BOT_AUTOSTART === '1') { this.cfg.trading = true; this.log('SISTEMA', 'Avvio automatico del trading (BOT_AUTOSTART=1)'); }
   }
-  stop() { this.timers.forEach(clearInterval); clearTimeout(this.loopTimer); clearTimeout(this.scanTimer); this.cfgWriter.flush(); this.stWriter.flush(); this.kbWriter.flush(); this.research.stop(); this.mentor.flush(); this.mind.flush(); if (this.copy) this.copy.wsStop(); }
+  stop() { this.timers.forEach(clearInterval); clearTimeout(this.loopTimer); clearTimeout(this.scanTimer); this.cfgWriter.flush(); this.stWriter.flush(); this.kbWriter.flush(); this.research.stop(); this.mentor.flush(); this.mind.flush(); if (this.copy) { this.copy.wsStop(); this.copy.stopPoller(); } }
   async cycleLoop() {
     try { await this.cycle(); } catch (e) { this.log('SISTEMA', `Errore ciclo: ${e.message}`, 'error'); }
     const sec = this.cfg.cycleSec;
@@ -478,32 +479,34 @@ class Engine extends EventEmitter {
   }
 
   // SPOT: long 1x via swap Jupiter, dimensione 7% del capitale, uscite intelligenti e stop
-  async enterSpot(best, size, capital, conf, fromLib, { bot, sym }) {
+  // fast: niente pause «di regia» (copie: conta ogni secondo); sellOk: via di vendita già garantita (curva Pump.fun);
+  // quote: quote d'acquisto già chiesta in parallelo ai controlli (usata se ha meno di 5 s)
+  async enterSpot(best, size, capital, conf, fromLib, { bot, sym, fast = false, sellOk = false, quote = null }) {
     const cfg = this.cfg;
     if (best.side === 'SHORT') { this.bump('RISCHIO'); this.agent('RISCHIO', `$${sym}: short solo su SOL/BTC/ETH (Jupiter Perps)`, 'block', { token: sym }); return; }
     const blk = this.spotBlock(); if (blk) { this.bump('RISCHIO'); this.agent('RISCHIO', blk, 'block', { token: sym }); return; }
     // sicurezza: autorità mint/freeze, RugCheck, Token-2022 rischioso (stesse regole di VERIFICA)
-    const sf = await this.market.checkSafety(best.m, (x) => chain.mintInfo(this.conn, x)).catch(() => null);
+    const sf = await this.market.checkSafety(best.m, (x) => chain.mintInfo(this.conn, x), bot === 'copy' ? { rug: false } : {}).catch(() => null);
     const bad = bot === 'copy' ? S.copyHoneypotRules(sf) : S.safetyRules(sf, cfg, false);
     if (bad.length) { bad.forEach((r) => this.rule(r.label)); this.bump('VERIFICA'); this.agent('VERIFICA', `$${sym} scartato: ${bad.map((r) => r.label).join(', ')}`, 'reject', { token: sym }); best.coinBad = true; return; }
     // anti-honeypot: deve esistere una via di vendita su Jupiter
     const px = this.priceBase(best.m);
     const dec = (sf && sf.decimals) || (this.market.stats[best.m] && this.market.stats[best.m].decimals) || 6;
-    if (px) {
+    if (px && !sellOk) {
       const raw = BigInt(Math.max(1, Math.floor((size / px) * 10 ** dec)));
       try { const back = await jup.quote(best.m, this.base.mint, raw, cfg.slippageBps); if (!back || !(Number(back.outAmount) > 0)) throw new Error('nessun percorso'); }
       catch (e) { this.bump('RISCHIO'); this.agent('RISCHIO', `$${sym}: nessuna via di vendita su Jupiter (${e.message}): non compro`, 'block', { token: sym }); this.book.cooldown[`${bot}:${best.m}:LONG`] = Date.now() + 30 * 60000; return; }
     }
     this.agent('DIMENSIONE', `${this.fmtBase(size)} su $${sym} spot 1x (${((size / capital) * 100).toFixed(1)}% del capitale) · solo long`, 'size', { token: sym, size });
-    await sleep(300);
+    if (!fast) await sleep(300);
     const plan = S.riskPlan(best.a.atrPct, cfg, false);
     if (best.trend) { plan.slPct = best.trend.slPct; plan.tpPct = best.trend.slPct * 2; plan.trailPct = best.trend.trailPct; }
     const tp = best.trend ? { slMult: 1, tpMult: 1, ver: 0 } : this.mentor.params(sym, 'LONG');
     if (tp.slMult !== 1 || tp.tpMult !== 1) { const hi = Math.min(cfg.slMaxPct, 6); plan.slPct = Math.max(Math.min(cfg.slMinPct, hi), Math.min(hi, plan.slPct * tp.slMult)); plan.tpPct = plan.slPct * cfg.rewardRisk * tp.tpMult; plan.trailPct = plan.slPct * 0.7; }
     best.ctx = { atrPct: best.a.atrPct, conf, rs: 0, strategies: [], fromLib, tpMult: tp.tpMult, tuneVer: tp.ver, spot: true };
     this.agent('RISCHIO', `spot 1x · stop -${plan.slPct.toFixed(2)}% · target +${plan.tpPct.toFixed(2)}% · trailing ${plan.trailPct.toFixed(2)}%`, 'plan', { token: sym });
-    await sleep(300);
-    return this.openPosition({ ...best, bot }, size, plan);
+    if (!fast) await sleep(300);
+    return this.openPosition({ ...best, bot }, size, plan, quote);
   }
 
   cash() {
@@ -513,12 +516,12 @@ class Engine extends EventEmitter {
   }
   fmtBase(x) { return `${(+x).toFixed(this.cfg.baseCurrency === 'SOL' ? 4 : 2)} ${this.cfg.baseCurrency}`; }
 
-  async openPosition(c, size, plan) {
+  async openPosition(c, size, plan, pre = null) {
     const b = this.book; const cfg = this.cfg; const sym = c.s.symbol; const cashBefore = b.cash;
     const sizeRaw = BigInt(Math.floor(size * 10 ** this.base.decimals));
     this.agent('ESECUZIONE', `richiedo quote Jupiter ${this.fmtBase(size)} → $${sym}`, 'quote', { token: sym });
     let q;
-    try { q = await jup.quote(this.base.mint, c.m, sizeRaw, cfg.slippageBps); }
+    try { q = pre && pre.q && Date.now() - pre.ts < 5000 && String(pre.q.inAmount) === String(sizeRaw) ? pre.q : await jup.quote(this.base.mint, c.m, sizeRaw, cfg.slippageBps); }
     catch (e) { this.agent('ESECUZIONE', `quote fallita: ${e.message}`, 'fail', { token: sym }); b.cooldown[c.m] = Date.now() + 5 * 60000; return; }
     const impact = Number(q.priceImpactPct || 0) * 100;
     if (impact > cfg.maxPriceImpactPct) {

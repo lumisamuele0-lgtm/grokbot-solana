@@ -873,7 +873,7 @@
     { k: 'dropDrawdownPct', label: 'Togli il trader dopo un drawdown (%)', help: 'Se le nostre copie di quel trader perdono più di questa percentuale del capitale, smettiamo di seguirlo in automatico.' },
     { k: 'cooldownMin', label: 'Pausa dopo una chiusura (minuti)', help: 'Dopo che una copia si chiude, aspettiamo prima di ricomprare lo stesso token dallo stesso trader.' },
     { k: 'maxFollowed', label: 'Trader seguiti al massimo', help: 'Un numero basso aiuta a non inseguire troppi portafogli insieme.' },
-    { k: 'pollSec', label: 'Controllo nuovi swap (secondi)', help: 'Il websocket del RPC pubblico ci avvisa subito di una transazione nuova; in più controlliamo ogni tanti secondi (leggiamo solo le firme nuove dopo l\'ultima vista).' },
+    { k: 'pollSec', label: 'Controllo nuovi swap (secondi)', help: 'Il websocket del RPC pubblico ci avvisa subito di una transazione nuova (via principale). Se per un wallet non sta funzionando, lo controlliamo ogni tanti secondi (minimo 2, consigliato 3), una chiamata alla volta e solo le firme nuove dopo l\'ultima vista; se l\'RPC gratuito risponde «troppe richieste» rallentiamo da soli.' },
     { k: 'dailyLossPct', label: 'Limite perdita giornaliera (%)', help: 'Oltre questa perdita (sul capitale di oggi) nessuna nuova copia fino a mezzanotte. Le posizioni aperte restano protette.' },
     { k: 'maxLossPct', label: 'Kill switch: perdita totale (%)', help: 'Oltre questa perdita dal capitale iniziale il bot vende tutto e si ferma, finché non lo riarmi tu.' },
   ];
@@ -905,12 +905,15 @@
   const romeT = (t) => new Date(t).toLocaleTimeString('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit' });
   const agoT = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s} s fa` : s < 3600 ? `${Math.round(s / 60)} min fa` : s < 86400 ? `${Math.round(s / 3600)} h fa` : `${Math.round(s / 86400)} g fa`; };
   let nowAv = null;
+  // latenza media (ultime 30): dal blocco del trader alla nostra copia; «visto» = quando abbiamo letto la sua transazione
+  const sec1 = (x) => String(Math.round(x * 10) / 10).replace('.', ',');
+  const latTxt = (l) => { if (!l || (!l.copy && !l.seen)) return ''; const c = l.copy; const v = l.seen; return `<span>⚡ ${c ? `copia in media dopo <b>${sec1(c.avgSec)} s</b> (ultime ${Math.min(30, c.n)})` : 'nessuna copia ancora'}${v ? ` · acquisti visti in media dopo ${sec1(v.avgSec)} s` : ''}</span>`; };
   function nowStatus() {
     const el = $('#nowSt'); if (!el || !nowAv) return;
     const a = nowAv; const src = a.sources || {};
     const bad = [['rpc', 'RPC Solana'], ['dexscreener', 'DexScreener'], ['pumpfun', 'Pump.fun']].filter(([k]) => src[k] === false).map(([, n]) => n);
     const next = a.nextCheck ? Math.round((a.nextCheck - Date.now()) / 1000) : null;
-    el.innerHTML = `<span>🔄 ultimo controllo ${a.lastCheck ? `${romeT(a.lastCheck)} (${agoT(a.lastCheck)})` : '—'}</span><span>${next == null ? 'prossimo: alla ripartenza' : next > 0 ? `prossimo tra ${next} s` : 'controllo in corso…'}${src.ws ? ' · avvisi istantanei attivi' : ''}</span><span class="${bad.length ? 'amber' : 'mint'}">${bad.length ? `⚠ non rispondono: ${esc(bad.join(', '))}` : '● fonti dati ok'}</span>`;
+    el.innerHTML = `<span>🔄 ultimo controllo ${a.lastCheck ? `${romeT(a.lastCheck)} (${agoT(a.lastCheck)})` : '—'}</span><span>${next == null ? 'prossimo: alla ripartenza' : next > 0 ? `prossimo tra ${next} s` : 'controllo in corso…'}${src.ws ? ` · avvisi istantanei ${a.wsTotal ? `${a.wsCovered}/${a.wsTotal}` : 'attivi'}` : ''}${a.slowed ? ` · RPC lento: controllo ogni ${a.pollFastSec} s` : ''}</span>${latTxt(a.latency)}<span class="${bad.length ? 'amber' : 'mint'}">${bad.length ? `⚠ non rispondono: ${esc(bad.join(', '))}` : '● fonti dati ok'}</span>`;
   }
   function renderNow(s) {
     const a = s.copy && s.copy.activity; if (!a || !$('#nowCard')) return;

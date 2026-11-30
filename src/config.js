@@ -1,6 +1,6 @@
 'use strict';
 const { CORE, OLD_MEMES } = require('./tokens');
-const CFG_VERSION = 20; // aumenta quando cambiano i default da applicare anche alle installazioni esistenti
+const CFG_VERSION = 21; // aumenta quando cambiano i default da applicare anche alle installazioni esistenti
 const DEFAULTS = {
   cfgVersion: CFG_VERSION,
   mode: 'SIM', // SIM | REAL
@@ -58,7 +58,7 @@ const DEFAULTS = {
   minDays: 14, minTrades: 12, minWinRate: 45, minPnlSol: 1, minPnlPct: 10, maxTradesPerDay: 40,
   excludeSnipers: true, sniperMinAgeMin: 0, minLiqUsd: 1000, minCurveLiqUsd: 0,
   copyPct: 5, maxFollowed: 8, maxExposurePerTraderPct: 25, dropDrawdownPct: 30,
-  exitWhenLeaderExits: true, tpPct: 150, slPct: 20, pollSec: 10,
+  exitWhenLeaderExits: true, tpPct: 150, slPct: 20, pollSec: 3,
   partialPct: 30, partialFrac: 50, trailPct: 15, deadHours: 6, deadMovePct: 10, maxChasePct: 15, maxLagSec: 120,
   maxTop1Pct: 60, maxSniperPct: 40, sniperBuySec: 60, maxInactiveH: 48, minHoldMin: 1, minScore: 40, autoReplace: true,
 };
@@ -79,7 +79,7 @@ const LIMITS = {
   maxRugScore: [0, 100], uniMinLiqUsd: [50000, 1e10], uniMinVol24hUsd: [50000, 1e11], uniMinMcapUsd: [1e6, 1e13], uniMinAgeDays: [1, 3650], uniMinOrganic: [0, 100], uniMaxTopHoldersPct: [5, 100], memeMinLiqUsd: [20000, 1e10], memeMinVol24hUsd: [20000, 1e11], memeMinMcapUsd: [250000, 1e13], memeMinAgeHours: [6, 87600], memeMinOrganic: [0, 100], memeMaxTopHoldersPct: [5, 80], maxWatch: [1, 30], priorityFeeMaxLamports: [0, 5000000], simPriorityLamports: [0, 5000000],
   minDays: [7, 90], minTrades: [3, 200], minWinRate: [0, 100], minPnlSol: [0, 1e6], minPnlPct: [0, 1000], maxTradesPerDay: [2, 200],
   sniperMinAgeMin: [0, 1440], minLiqUsd: [0, 1e9], minCurveLiqUsd: [0, 1e7], copyPct: [0.5, 20], maxFollowed: [1, 20], maxExposurePerTraderPct: [5, 100], dropDrawdownPct: [5, 80],
-  tpPct: [5, 500], slPct: [5, 60], pollSec: [10, 120],
+  tpPct: [5, 500], slPct: [5, 60], pollSec: [2, 120],
   partialPct: [5, 300], partialFrac: [10, 90], trailPct: [3, 60], deadHours: [1, 72], deadMovePct: [1, 50], maxChasePct: [1, 100], maxLagSec: [15, 1800],
   maxTop1Pct: [20, 100], maxSniperPct: [0, 100], sniperBuySec: [5, 900], maxInactiveH: [6, 720], minHoldMin: [0, 120], minScore: [0, 100],
 };
@@ -167,6 +167,8 @@ const MIGRATIONS = {
     if (c.minLiqUsd == null || [10000, 20000].includes(Number(c.minLiqUsd))) c.minLiqUsd = 1000;
     if (c.minCurveLiqUsd == null || Number(c.minCurveLiqUsd) === 1000) c.minCurveLiqUsd = 0;
   },
+  // copie più rapide: controllo di riserva dei wallet ogni 3 s (minimo 2) invece di 10
+  21: (c) => { if (c.pollSec == null || Number(c.pollSec) >= 10 && Number(c.pollSec) <= 20) c.pollSec = 3; },
   4: (c) => { c.scanMemes = false; const extra = (Array.isArray(c.tokens) ? c.tokens : []).filter((m) => !OLD_MEMES.includes(m) && !CORE.some((t) => t.mint === m)); c.tokens = [...CORE.map((t) => t.mint), ...extra]; if ((c.maxWatch || 0) < CORE.length + 1) c.maxWatch = CORE.length + 1; },
 };
 // Protezione al caricamento: una configurazione salvata da una versione più nuova poi annullata viene riportata a questa versione

@@ -84,10 +84,10 @@ test('RPC in sola lettura: in fila, 429 → endpoint successivo, errori riportat
 });
 
 test('configurazione v18: nuove regole e uscite; migrazione dalla v17 senza toccare seguiti, storico e limiti', () => {
-  assert.strictEqual(C.CFG_VERSION, 20);
-  for (const [k, v] of Object.entries({ partialPct: 30, partialFrac: 50, trailPct: 15, deadHours: 6, maxChasePct: 15, tpPct: 150, pollSec: 10, autoReplace: true })) assert.strictEqual(C.DEFAULTS[k], v, k);
+  assert.strictEqual(C.CFG_VERSION, 21);
+  for (const [k, v] of Object.entries({ partialPct: 30, partialFrac: 50, trailPct: 15, deadHours: 6, maxChasePct: 15, tpPct: 150, pollSec: 3, autoReplace: true })) assert.strictEqual(C.DEFAULTS[k], v, k);
   const { cfg } = C.migrateConfig({ cfgVersion: 17, tpPct: 40, pollSec: 20, copyPct: 7, slPct: 25, maxTradePct: 20, mode: 'SIM', realSpot: false });
-  assert.deepStrictEqual([cfg.tpPct, cfg.pollSec, cfg.copyPct, cfg.slPct, cfg.maxChasePct, cfg.autoReplace, cfg.realSpot, cfg.maxTradePct], [150, 10, 7, 25, 15, true, false, 20]);
+  assert.deepStrictEqual([cfg.tpPct, cfg.pollSec, cfg.copyPct, cfg.slPct, cfg.maxChasePct, cfg.autoReplace, cfg.realSpot, cfg.maxTradePct], [150, 3, 7, 25, 15, true, false, 20]);
   assert.strictEqual(C.migrateConfig({ cfgVersion: 17, tpPct: 60 }).cfg.tpPct, 60, 'valore scelto da te rispettato');
   assert.strictEqual(C.sanitize({ maxChasePct: 500, partialFrac: 1 }, cfg).maxChasePct, 100); assert.strictEqual(C.sanitize({ partialFrac: 1 }, cfg).partialFrac, 10);
 });

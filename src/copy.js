@@ -59,7 +59,7 @@ const RULES = {
   maxFollowed: 8,
   dropDrawdownPct: 30,    // se il PnL delle nostre copie di quel trader scende sotto −X% del capitale, lo togliamo
   cooldownMin: 15,
-  pollSec: 10,
+  pollSec: 3,
 };
 
 function rulesOf(cfg) {
@@ -291,6 +291,80 @@ class Copy {
     s.activity.unshift({ t, kind, text, ...extra }); if (s.activity.length > 200) s.activity.length = 200;
     if (extra.wallet) this._tset(extra.wallet, { lastText: text, lastKind: kind, lastAt: t });
   }
+  // RPC nella corsia prioritaria (controllo wallet e copie passano davanti al calcolo dei punteggi)
+  get frpc() { return this.rpc && this.rpc.fast ? this.rpc.fast() : this.rpc; }
+  // latenze misurate: «visto» = blocco del trader → lettura della sua transazione; «copia» = blocco del trader → nostra copia eseguita
+  _lat(kind, sec) {
+    if (!(sec >= 0) || sec > 3600) return;
+    const s = this.e.st.copy; const L = s.latency && typeof s.latency === 'object' ? s.latency : (s.latency = {});
+    const k = L[kind] || (L[kind] = { n: 0, recent: [] });
+    k.n++; k.recent.unshift(+sec.toFixed(1)); if (k.recent.length > 30) k.recent.length = 30;
+  }
+  // media sulle ultime 30 misure
+  latencyView() {
+    const L = this.e.st.copy.latency || {};
+    const v = (k) => { const x = L[k]; if (!x || !x.recent || !x.recent.length) return null; const r = x.recent; return { n: x.n, avgSec: +(r.reduce((a, b) => a + b, 0) / r.length).toFixed(1), lastSec: r[0], minSec: Math.min(...r), maxSec: Math.max(...r) }; };
+    return { seen: v('seen'), copy: v('copy') };
+  }
+
+  // ---------- controllo dei wallet: un unico lavoratore in sequenza (niente copie in parallelo che si pestano i piedi)
+  // Il websocket è la via principale: avvisa appena un wallet seguito ha una transazione e lo controlliamo subito.
+  // Il controllo periodico è la rete di sicurezza: ogni «pollSec» (2-3 s) per i wallet che il websocket NON sta coprendo
+  // (chiuso, non iscritto, muto), ogni 30 s per quelli coperti. Le chiamate sono distribuite (mai più di una ogni
+  // pollSec/numero di wallet) e, se l'RPC risponde 429, l'intervallo raddoppia (fino a 8×) e poi torna giù piano.
+  startPoller() {
+    if (this.pollerOn) return; this.pollerOn = true; this.pollMult = this.pollMult || 1; this.lastPollAt = this.lastPollAt || {}; this.urgent = this.urgent || new Set();
+    const loop = async () => {
+      if (!this.pollerOn) return; let wait = 500;
+      try { wait = await this._pollStep(Date.now()); } catch (err) { this.e.log('COPY', `controllo wallet: ${String(err.message || err).slice(0, 100)}`, 'warn'); }
+      if (!this.pollerOn) return;
+      this.pollTimer = setTimeout(loop, Math.max(50, wait)); if (this.pollTimer.unref) this.pollTimer.unref();
+    };
+    this._wake = () => { if (!this.pollerOn || this.polling) return; clearTimeout(this.pollTimer); this.pollTimer = setTimeout(loop, 0); if (this.pollTimer.unref) this.pollTimer.unref(); };
+    loop();
+  }
+  stopPoller() { this.pollerOn = false; clearTimeout(this.pollTimer); }
+  wsCovers(wallet, now = Date.now()) {
+    const w = this.ws; if (!w || w.readyState !== 1 || !this.wsSubs || !this.wsSubs.has(wallet)) return false;
+    return !!this.wsAlive && now - this.wsAlive < 75000;
+  }
+  pollPlan(now = Date.now()) {
+    const fl = this.followed(); const fast = Math.max(2, this.rules().pollSec) * 1000 * (this.pollMult || 1);
+    const covered = fl.filter((f) => this.wsCovers(f.wallet, now)).length;
+    return { fastMs: fast, slowMs: Math.max(30000, fast), covered, total: fl.length, gapMs: Math.max(250, fast / Math.max(1, fl.length)), mult: this.pollMult || 1 };
+  }
+  async _pollStep(now) {
+    if (!this.canCopy(now)) { this.urgent.clear(); return 1000; }
+    const fl = this.followed(); if (!fl.length) return 1000;
+    const plan = this.pollPlan(now);
+    const retry = this.retryAt || {};
+    for (const [w, t] of Object.entries(retry)) if (t <= now) { this.urgent.add(w); delete retry[w]; }
+    let f = null;
+    // 1) avvisi del websocket e transazioni da rileggere: subito
+    for (const w of this.urgent) { this.urgent.delete(w); f = fl.find((x) => x.wallet === w); if (f) break; }
+    // 2) altrimenti il wallet più «in ritardo», rispettando la distanza minima tra due controlli periodici
+    if (!f) {
+      if (now - (this.lastPeriodic || 0) < plan.gapMs) return Math.min(plan.gapMs - (now - (this.lastPeriodic || 0)), 1000);
+      let best = null; let bestOver = -Infinity;
+      for (const x of fl) {
+        const every = this.wsCovers(x.wallet, now) ? plan.slowMs : plan.fastMs;
+        const over = now - (this.lastPollAt[x.wallet] || 0) - every;
+        if (over >= 0 && over > bestOver) { best = x; bestOver = over; }
+      }
+      if (!best) return 250;
+      f = best; this.lastPeriodic = now;
+    }
+    this.lastPollAt[f.wallet] = now; this.polling = true;
+    const r429 = this.rpc.r429 || 0; let ok = true; let seen = 0;
+    try { seen = (await this._pollWallet(f, now)) || 0; this.lastCheck = Date.now(); }
+    catch (err) { ok = false; this.e.log('COPY', `${shortAddr(f.wallet)}: ${String(err.message || err).slice(0, 100)}`, 'warn'); }
+    finally { this.polling = false; }
+    // 429 o errore: rallentiamo; 20 controlli puliti di fila: torniamo verso il ritmo normale
+    if (!ok || (this.rpc.r429 || 0) > r429) { this.pollMult = Math.min(8, (this.pollMult || 1) * 2); this.pollClean = 0; }
+    else if ((this.pollMult || 1) > 1 && ++this.pollClean >= 20) { this.pollMult = Math.max(1, this.pollMult / 2); this.pollClean = 0; }
+    if (!seen && this.lastCheck) this._quiet(this.lastCheck);
+    return this.urgent.size ? 0 : 100;
+  }
   _tset(w, o) { const s = this.e.st.copy; if (!s.tstate || typeof s.tstate !== 'object') s.tstate = {}; s.tstate[w] = { ...(s.tstate[w] || {}), ...o }; }
   uname(f) { return (f && (f.username || shortAddr(f.wallet))) || '?'; }
   event(kind, text, extra = {}) { const s = this.e.st.copy; s.events.unshift({ t: Date.now(), kind, text, ...extra }); if (s.events.length > 40) s.events.length = 40; }
@@ -446,12 +520,12 @@ class Copy {
   // Controllo periodico: classifica, nuove firme dei seguiti, copie e uscite «il leader ha venduto»
   async tick(now = Date.now()) {
     // ritmo: il ciclo del motore chiama spesso, ma i wallet si interrogano al massimo ogni «pollSec» secondi
-    if (this.busy || (this.lastTick && now - this.lastTick < Math.max(10, this.rules().pollSec) * 1000 - 50)) return;
+    if (this.busy || (this.lastTick && now - this.lastTick < Math.max(2, this.rules().pollSec) * 1000 - 50)) return;
     this.busy = true; this.lastTick = now;
     try {
       if (!this.boardAt || now - this.boardAt > 8 * 60000) await this.refreshBoard();
       this._autoDrop(now);
-      if (!this.canCopy(now)) return;
+      if (!this.canCopy(now) || this.pollerOn) return; // con il lavoratore attivo i wallet li controlla lui (ogni 2-3 s)
       let seen = 0;
       for (const f of this.followed()) {
         try { seen += (await this._pollWallet(f, now)) || 0; } catch (err) { this.e.log('COPY', `${shortAddr(f.wallet)}: ${String(err.message || err).slice(0, 100)}`, 'warn'); }
@@ -474,6 +548,7 @@ class Copy {
   // websocket: un avviso «il wallet X ha una transazione nuova» → controllo subito quel wallet (se libero), altrimenti al prossimo giro
   async pollNow(wallet) {
     const f = this.followed().find((x) => x.wallet === wallet); if (!f) return;
+    if (this.pollerOn) { this.urgent.add(wallet); this._wake(); return; }
     if (this.busy || this.e.busy) { this.pending.add(wallet); return; }
     if (!this.canCopy()) return;
     this.busy = true;
@@ -495,17 +570,22 @@ class Copy {
     const cur = this.e.st.copy.cursors;
     const before = cur[f.wallet] || null;
     let sigs;
-    try { sigs = await this.rpc.signatures(f.wallet, before ? { limit: 50, until: before } : { limit: 1 }); this._src('rpc', true); }
+    try { sigs = await this.frpc.signatures(f.wallet, before ? { limit: 50, until: before } : { limit: 1 }); this._src('rpc', true); }
     catch (err) { this._src('rpc', false, err.message); throw err; }
     this._tset(f.wallet, { lastCheck: Date.now() });
     if (!sigs || !sigs.length) return 0;
     // la prima volta salva solo il cursore, senza copiare lo storico (evitiamo di inseguire trade già chiusi)
     if (!before) { cur[f.wallet] = sigs[0].signature; this.act('watch', `Inizio a osservare ${this.uname(f)}: da ora copio i suoi nuovi acquisti se passano i controlli`, { wallet: f.wallet }); this.e.save(); return 0; }
-    const fresh = sigs.filter((s) => !s.err).reverse();
-    cur[f.wallet] = sigs[0].signature;
+    // dalla più vecchia alla più nuova; il cursore avanza solo sulle firme già lette, così una transazione appena confermata
+    // ma non ancora leggibile (getTransaction → null) viene riletta al giro successivo invece di andare persa
+    const list = sigs.slice().reverse();
     let mine = 0;
-    for (const s of fresh) {
-      let tx; try { tx = await this.rpc.tx(s.signature); } catch { continue; }
+    for (const s of list) {
+      if (s.err) { cur[f.wallet] = s.signature; continue; }
+      let tx; try { tx = await this.frpc.tx(s.signature); } catch { tx = undefined; }
+      const young = s.blockTime ? Date.now() - s.blockTime * 1000 < 60000 : true;
+      if (!tx && young) { this.retryAt = this.retryAt || {}; this.retryAt[f.wallet] = Date.now() + 1000; break; }
+      cur[f.wallet] = s.signature;
       if (!tx || !signedBy(tx, f.wallet)) continue; // transazioni che citano soltanto il wallet: non sono sue operazioni
       mine++;
       const at = s.blockTime ? s.blockTime * 1000 : Date.now();
@@ -519,6 +599,7 @@ class Copy {
         this.act('seen-sell', `${this.uname(f)} ha venduto ${pct >= 90 ? 'tutto' : `il ${pct}%`} del token ${shortAddr(sw.mint)}${held ? (this.rules().exitWhenLeaderExits ? ': vendo anche io la stessa parte' : '') : ' che non avevo copiato: niente da fare'}`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
         await this._onLeaderSell(f, sw, now);
       } else if (sw.side === 'BUY') {
+        sw.seenAt = Date.now(); if (sw.t) this._lat('seen', (sw.seenAt - sw.t) / 1000);
         const amt = sw.solSpent > 0 ? `${fmtSol(sw.solSpent)} SOL` : sw.usdSpent > 0 ? `${sw.usdSpent.toFixed(2).replace('.', ',')} $` : null;
         this.act('seen-buy', `${this.uname(f)} ha comprato il token ${shortAddr(sw.mint)}${amt ? ` per ${amt}` : ''}: controllo se posso copiarlo`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
         await this._onLeaderBuy(f, sw, Date.now());
@@ -544,18 +625,21 @@ class Copy {
 
   // Prezzo, liquidità ed età del token: DexScreener per i pool; per i token ancora sulla curva Pump.fun (DexScreener non dà
   // liquidità) leggiamo la curva on-chain: liquidità = SOL veri nella curva × prezzo SOL, prezzo = riserve virtuali.
-  async market(mint, now = Date.now()) {
-    let dex = null; let dexErr = null;
+  // DexScreener e la curva si leggono in parallelo (si guadagna un giro di rete); l'età della curva (fino a 3 pagine di firme)
+  // si cerca solo se serve al filtro anti-sniper (opts.age).
+  async market(mint, now = Date.now(), opts = {}) {
+    let dex = null; let dexErr = null; let c = null; let curveErr = null;
+    const curveP = Curve.readCurve(this.frpc, mint).then((x) => { c = x; }, (err) => { curveErr = err; });
     try { dex = await this.tokenMarket(mint); this._src('dexscreener', true); } catch (err) { dexErr = err; this._src('dexscreener', false, err.message); }
     const pooled = dex && dex.liqUsd != null && dex.dex !== 'pumpfun';
-    if (pooled) return { ...dex, venue: 'pool' };
-    let c = null;
-    try { c = await Curve.readCurve(this.rpc, mint); this._src('rpc', true); } catch (err) { this._src('rpc', false, err.message); }
+    if (pooled) { curveP.catch(() => {}); return { ...dex, venue: 'pool' }; }
+    await curveP;
+    if (curveErr) this._src('rpc', false, curveErr.message); else this._src('rpc', true);
     const solUsd = this.e.market && this.e.market.usd ? this.e.market.usd(SOL) : null;
     if (c && !c.complete && !c.standard) return { ...(dex || {}), venue: 'curve-odd', liqUsd: null };
     if (c && !c.complete && solUsd) {
       let ageMin = dex && dex.ageMin != null ? dex.ageMin : null;
-      if (ageMin == null) { try { const a = await Curve.curveAgeMin(this.rpc, mint, now); ageMin = a == null ? null : typeof a === 'number' ? a : a.atLeast; } catch {} }
+      if (ageMin == null && opts.age !== false) { try { const a = await Curve.curveAgeMin(this.rpc, mint, now); ageMin = a == null ? null : typeof a === 'number' ? a : a.atLeast; } catch {} }
       return { venue: 'curve', liqUsd: c.realSol * solUsd, priceUsd: c.priceSol * solUsd, ageMin, symbol: (dex && dex.symbol) || null, name: (dex && dex.name) || null, curve: { realSol: +c.realSol.toFixed(3), vSol: +c.vSol.toFixed(3), progressPct: +Math.min(100, (c.realSol / 85) * 100).toFixed(0) }, dex: 'pumpfun' };
     }
     if (c && c.complete && !pooled) return { ...(dex || {}), venue: 'migrating' };
@@ -586,7 +670,21 @@ class Copy {
     const cd = b.cooldown[`${f.wallet}:${sw.mint}`] || b.cooldown[sw.mint];
     if (cd && cd > now) return this.skip(f, sw, `pausa dopo l'ultima chiusura (${Math.ceil((cd - now) / 60000)} min)`);
 
-    const mk = await this.market(sw.mint);
+    // dimensione decisa subito (dipende solo dal capitale), così la quote Jupiter parte insieme agli altri controlli
+    const eq = e.equity(); const cash = e.cash();
+    const already = b.positions.filter((p) => p.copy && p.copy.wallet === f.wallet).reduce((a, p) => a + p.costBase, 0);
+    if (eq > 0 && already / eq * 100 >= r.maxExposurePerTraderPct) return this.skip(f, sw, `esposizione su questo trader già al massimo (${r.maxExposurePerTraderPct}%)`);
+    const minTrade = cfg.baseCurrency === 'SOL' ? 0.01 : 2;
+    // dimensione: % per copia, mai oltre il margine massimo per operazione (20%), l'esposizione per trader e la liquidità
+    let size = Math.min(cash, eq * (r.copyPct / 100), eq * (Math.min(cfg.maxTradePct || 20, 20) / 100), eq * (r.maxExposurePerTraderPct / 100) - already);
+    size = require('./util').round(size, e.base.decimals);
+    if (!(size >= minTrade)) return this.skip(f, sw, `importo troppo piccolo (${size} < ${minTrade} ${cfg.baseCurrency})`);
+    // in parallelo: mercato (DexScreener + curva Pump.fun), autorità mint/freeze (anti-«non si può vendere», in cache 30 min)
+    // e quote Jupiter d'acquisto per questa dimensione
+    const t0 = Date.now();
+    const sfP = e.market.checkSafety(sw.mint, (x) => require('./chain').mintInfo(e.conn, x), { rug: false }).catch(() => null);
+    const qP = jup.quote(e.base.mint, sw.mint, BigInt(Math.floor(size * 10 ** e.base.decimals)), r.maxSlippageBps).then((q) => ({ q, ts: Date.now() }), (err) => ({ err }));
+    const [mk, sf] = await Promise.all([this.market(sw.mint, now, { age: r.sniperMinAgeMin > 0 }), sfP]);
     if (mk.err) return this.skip(f, sw, mk.err);
     const sym = mk.symbol || shortAddr(sw.mint);
     const minLiq = mk.venue === 'curve' ? r.minCurveLiqUsd : r.minLiqUsd;
@@ -605,25 +703,15 @@ class Copy {
     const chase = leaderUsd && mk.priceUsd ? (mk.priceUsd / leaderUsd - 1) * 100 : null;
     if (chase != null && chase > r.maxChasePct) return this.skip(f, sw, `prezzo già +${chase.toFixed(0)}% sopra l'ingresso del trader (max ${r.maxChasePct}%)`, { symbol: sym });
 
-    const sf = await e.market.checkSafety(sw.mint, (x) => require('./chain').mintInfo(e.conn, x)).catch(() => null);
     const bad = S.copyHoneypotRules(sf);
     if (bad.length) return this.skip(f, sw, `controlli anti-truffa: ${[...new Set(bad.map((x) => x.label))].join(', ')}`, { symbol: sym });
-
-    const eq = e.equity(); const cash = e.cash();
-    const already = b.positions.filter((p) => p.copy && p.copy.wallet === f.wallet).reduce((a, p) => a + p.costBase, 0);
-    if (eq > 0 && already / eq * 100 >= r.maxExposurePerTraderPct) return this.skip(f, sw, `esposizione su questo trader già al massimo (${r.maxExposurePerTraderPct}%)`, { symbol: sym });
-    const minTrade = cfg.baseCurrency === 'SOL' ? 0.01 : 2;
-    // dimensione: % per copia, mai oltre il margine massimo per operazione (20%), l'esposizione per trader e la liquidità
-    let size = Math.min(cash, eq * (r.copyPct / 100), eq * (Math.min(cfg.maxTradePct || 20, 20) / 100), eq * (r.maxExposurePerTraderPct / 100) - already);
-    size = require('./util').round(size, e.base.decimals);
-    if (!(size >= minTrade)) return this.skip(f, sw, `importo troppo piccolo (${size} < ${minTrade} ${cfg.baseCurrency})`, { symbol: sym });
 
     const prevSlip = cfg.slippageBps; const prevImp = cfg.maxPriceImpactPct;
     cfg.slippageBps = r.maxSlippageBps; cfg.maxPriceImpactPct = r.maxPriceImpactPct;
     const px = mk.priceUsd || (e.market.usd && e.market.prices[sw.mint] ? e.market.usd(sw.mint) : null); // prezzo appena letto (pool o curva), non quello in cache
     let pxUse = px;
     if (!pxUse) { // prezzo non leggibile (curva non standard…): lo ricaviamo dalla quote Jupiter reale per questa dimensione
-      try { const q = await jup.quote(e.base.mint, sw.mint, BigInt(Math.floor(size * 10 ** e.base.decimals)), r.maxSlippageBps); const out = Number(q.outAmount) / 10 ** ((sf && sf.decimals) || 6); const bu = e.market.usd ? e.market.usd(e.base.mint) || 1 : 1; if (out > 0) pxUse = (size * bu) / out; } catch {}
+      try { const { q } = await qP; const out = Number(q.outAmount) / 10 ** ((sf && sf.decimals) || 6); const bu = e.market.usd ? e.market.usd(e.base.mint) || 1 : 1; if (out > 0) pxUse = (size * bu) / out; } catch {}
       if (!pxUse) { cfg.slippageBps = prevSlip; cfg.maxPriceImpactPct = prevImp; return this.skip(f, sw, 'nessuna quote Jupiter per questo token: non si può comprare né rivendere', { symbol: sym }); }
     }
     if (pxUse && e.market.prices) e.market.prices[sw.mint] = { usd: pxUse, ts: now };
@@ -631,16 +719,24 @@ class Copy {
     const n0 = b.positions.length;
     try {
       e.actx = { bot: 'copy' };
-      const pos = await e.enterSpot(best, size, eq, 1, false, { bot: 'copy', sym });
+      // curva Pump.fun standard non completata: il programma ricompra sempre i token (via di vendita garantita, i blocchi
+      // mint/freeze/Token-2022 sono già esclusi) → niente seconda quote Jupiter di vendita, che costerebbe ≥1,6 s di coda
+      const pre = await qP;
+      const pos = await e.enterSpot(best, size, eq, 1, false, { bot: 'copy', sym, fast: true, sellOk: mk.venue === 'curve', quote: pre && pre.q ? pre : null });
       const p = pos && pos.mint ? pos : (b.positions.length > n0 ? b.positions.find((q) => q.mint === sw.mint && !q.copy) : null);
       if (!p) return this.skip(f, sw, 'esecuzione rifiutata (quote Jupiter, impatto o via di vendita): vedi registro', { symbol: sym });
       p.slPct = r.slPct; p.tpPct = r.tpPct; p.trailPct = r.trailPct;
       p.copy = { wallet: f.wallet, username: f.username, sig: sw.sig, source: 'pumpfun', leaderUsd, chasePct: chase != null ? +chase.toFixed(1) : null, lagSec: Math.round(lag) };
       p.bot = 'copy';
-      const st = this.statsOf(f.wallet); st.copied++; st.lagSum = (st.lagSum || 0) + lag; this.e.st.copy.stats[f.wallet] = st;
-      this.act('copy', `Ho copiato ${this.uname(f)}: ho comprato ${e.fmtBase(p.costBase)} di ${tokLabel(p.symbol, p.mint)}${mk.venue === 'curve' ? ' sulla curva Pump.fun' : ''} (${Math.round(lag)} s dopo di lui${chase != null ? `, prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1).replace('.', ',')}% rispetto al suo` : ''})`, { wallet: f.wallet, symbol: p.symbol });
-      this.event('copy', `copiato ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(lag)} s${chase != null ? ` · prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1)}% vs trader` : ''}`, { symbol: p.symbol });
-      this.e.log('COPY', `copiato acquisto di ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(lag)} s`);
+      // latenza vera: dal blocco del trader alla nostra copia eseguita (lettura + controlli + quote)
+      const done = Date.now(); const copyLag = sw.t ? (done - sw.t) / 1000 : lag; const workMs = done - t0;
+      p.copy.lagSec = Math.round(copyLag); p.copy.workMs = workMs; if (sw.seenAt && sw.t) p.copy.seenSec = +((sw.seenAt - sw.t) / 1000).toFixed(1);
+      if (sw.t) this._lat('copy', copyLag);
+      const st = this.statsOf(f.wallet); st.copied++; st.lagSum = (st.lagSum || 0) + copyLag; this.e.st.copy.stats[f.wallet] = st;
+      const lagTxt = sw.t ? `copiato dopo ${Math.round(copyLag)} s${sw.seenAt ? `: visto dopo ${Math.round((sw.seenAt - sw.t) / 1000)} s, controlli ed esecuzione ${(workMs / 1000).toFixed(1).replace('.', ',')} s` : ''}` : 'copiato';
+      this.act('copy', `Ho copiato ${this.uname(f)}: ho comprato ${e.fmtBase(p.costBase)} di ${tokLabel(p.symbol, p.mint)}${mk.venue === 'curve' ? ' sulla curva Pump.fun' : ''} (${lagTxt}${chase != null ? `, prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1).replace('.', ',')}% rispetto al suo` : ''})`, { wallet: f.wallet, symbol: p.symbol });
+      this.event('copy', `copiato ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(copyLag)} s${chase != null ? ` · prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1)}% vs trader` : ''}`, { symbol: p.symbol });
+      this.e.log('COPY', `copiato acquisto di ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(copyLag)} s (lavoro ${workMs} ms)`);
       this.e.save();
       return p;
     } finally { cfg.slippageBps = prevSlip; cfg.maxPriceImpactPct = prevImp; e.actx = null; }
@@ -674,8 +770,14 @@ class Copy {
   }
 
   // ---- websocket (logsSubscribe «mentions») sul RPC pubblico: avvisa subito; se cade si torna al solo controllo periodico
-  wsStart(url = 'wss://api.mainnet-beta.solana.com') {
+  // websocket con battito: ogni 20 s una richiesta innocua (logsUnsubscribe di un id inesistente) a cui il server deve
+  // rispondere; se per 45 s non arriva nulla lo chiudiamo e ci riconnettiamo (prima dopo 2 s, poi sempre più piano fino a 60 s,
+  // alternando i due endpoint gratuiti). A ogni riconnessione ci re-iscriviamo a tutti i wallet seguiti.
+  wsStart(url) {
     if (this.ws || process.env.NO_COPY_WS === '1') return;
+    this.wsStopped = false;
+    const urls = ['wss://api.mainnet-beta.solana.com', 'wss://solana-rpc.publicnode.com'];
+    if (!url) url = urls[Math.floor((this.wsTry || 0) / 2) % urls.length];
     const WS = globalThis.WebSocket || (() => { try { return require('ws'); } catch { return null; } })();
     if (!WS) { this._src('ws', false, 'websocket non disponibile'); return; }
     this.wsUrl = url; this.wsTry = (this.wsTry || 0) + 1;
@@ -683,9 +785,24 @@ class Copy {
     this.ws = sock; this.wsSubs = new Map(); this.wsReq = new Map(); let id = 1;
     this.wsSend = (m) => { try { sock.send(JSON.stringify(m)); } catch { /* */ } };
     this.wsNextId = () => id++;
-    sock.onopen = () => { this.wsTry = 0; this.sources.ws = { ...this.sources.ws, ok: true, lastOk: Date.now(), lastErr: null }; this.wsSync(); };
+    const hb = new Set();
+    sock.onopen = () => {
+      this.wsTry = 0; this.wsAlive = Date.now(); this.wsOpens = (this.wsOpens || 0) + 1;
+      this.sources.ws = { ...this.sources.ws, ok: true, lastOk: Date.now(), lastErr: null, url: url.replace(/^wss:\/\//, ''), reconnects: Math.max(0, this.wsOpens - 1) };
+      this.wsSync();
+      clearInterval(this.wsHb);
+      this.wsHb = setInterval(() => {
+        if (this.ws !== sock) return clearInterval(this.wsHb);
+        if (Date.now() - (this.wsAlive || 0) > 45000) { this.sources.ws = { ...this.sources.ws, ok: false, lastErr: 'websocket muto: mi riconnetto' }; try { sock.close(); } catch { /* */ } return; }
+        const hid = this.wsNextId(); hb.add(hid); if (hb.size > 10) hb.delete(hb.values().next().value);
+        this.wsSend({ jsonrpc: '2.0', id: hid, method: 'logsUnsubscribe', params: [987654321] });
+      }, 20000);
+      if (this.wsHb.unref) this.wsHb.unref();
+    };
     sock.onmessage = (m) => {
       let d; try { d = JSON.parse(typeof m.data === 'string' ? m.data : String(m.data)); } catch { return; }
+      this.wsAlive = Date.now();
+      if (d.id && hb.has(d.id)) { hb.delete(d.id); this.sources.ws.lastPong = this.wsAlive; return; }
       if (d.id && this.wsReq.has(d.id)) { const w = this.wsReq.get(d.id); this.wsReq.delete(d.id); if (d.result != null) this.wsSubs.set(w, d.result); this.sources.ws.subs = this.wsSubs.size; return; }
       if (d.method === 'logsNotification') {
         const sub = d.params && d.params.subscription; const v = d.params && d.params.result && d.params.result.value;
@@ -695,16 +812,16 @@ class Copy {
       }
     };
     sock.onerror = () => { this._src('ws', false, 'errore websocket'); };
-    sock.onclose = () => { this.ws = null; this.wsSubs = new Map(); this.sources.ws = { ...this.sources.ws, ok: false, subs: 0, lastErr: 'websocket chiuso: riprovo' }; this._wsRetry(); };
+    sock.onclose = () => { if (this.ws !== sock) return; clearInterval(this.wsHb); this.ws = null; this.wsSubs = new Map(); this.wsReq = new Map(); this.wsAlive = 0; this.sources.ws = { ...this.sources.ws, ok: false, subs: 0, lastErr: 'websocket chiuso: riprovo' }; this._wsRetry(); };
   }
-  _wsRetry() { if (this.wsStopped) return; const ms = Math.min(300000, 5000 * 2 ** Math.min(6, this.wsTry || 1)); this.wsTimer = setTimeout(() => this.wsStart(this.wsUrl), ms); if (this.wsTimer.unref) this.wsTimer.unref(); }
+  _wsRetry() { if (this.wsStopped) return; clearTimeout(this.wsTimer); const ms = Math.min(60000, 1000 * 2 ** Math.min(6, this.wsTry || 1)); this.wsTimer = setTimeout(() => this.wsStart(), ms); if (this.wsTimer.unref) this.wsTimer.unref(); }
   wsSync() {
     const sock = this.ws; if (!sock || sock.readyState !== 1) return;
     const want = new Set(this.followed().map((f) => f.wallet));
     for (const [w, sub] of this.wsSubs) if (!want.has(w)) { this.wsSend({ jsonrpc: '2.0', id: this.wsNextId(), method: 'logsUnsubscribe', params: [sub] }); this.wsSubs.delete(w); }
     for (const w of want) if (!this.wsSubs.has(w) && ![...this.wsReq.values()].includes(w)) { const id = this.wsNextId(); this.wsReq.set(id, w); this.wsSend({ jsonrpc: '2.0', id, method: 'logsSubscribe', params: [{ mentions: [w] }, { commitment: 'confirmed' }] }); }
   }
-  wsStop() { this.wsStopped = true; clearTimeout(this.wsTimer); if (this.ws) try { this.ws.close(); } catch { /* */ } }
+  wsStop() { this.wsStopped = true; clearTimeout(this.wsTimer); clearInterval(this.wsHb); if (this.ws) try { this.ws.close(); } catch { /* */ } }
 
   dashboard(now = Date.now()) {
     const e = this.e; const b = e.book; const eq = e.equity();
@@ -763,8 +880,10 @@ class Copy {
     // ok = ha risposto; false = ha dato errore; null = non ancora usata (es. DexScreener si chiama solo quando un trader compra)
     const st = (k) => { const o = this.sources[k] || {}; return o.ok ? true : o.lastErr ? false : null; };
     const srcOk = { rpc: st('rpc'), dexscreener: st('dexscreener'), pumpfun: st('pumpfun'), ws: st('ws') };
-    const poll = Math.max(10, r.pollSec) * 1000;
-    return { now: { text, level }, items: act.slice(0, n), total: act.length, traders, lastCheck: this.lastCheck || null, nextCheck: cfg.trading && this.lastCheck ? this.lastCheck + poll : null, pollSec: Math.max(10, r.pollSec), sources: srcOk };
+    const plan = this.pollPlan(now);
+    const poll = this.pollerOn ? (plan.covered >= plan.total && plan.total ? plan.slowMs / plan.total : plan.gapMs) : Math.max(2, r.pollSec) * 1000;
+    return { now: { text, level }, items: act.slice(0, n), total: act.length, traders, lastCheck: this.lastCheck || null, nextCheck: cfg.trading && this.lastCheck ? this.lastCheck + poll : null, pollSec: Math.max(2, r.pollSec), sources: srcOk,
+      latency: this.latencyView(), wsCovered: plan.covered, wsTotal: plan.total, pollFastSec: +(plan.fastMs / 1000).toFixed(1), slowed: plan.mult > 1 };
   }
   view(now = Date.now()) {
     const r = this.rules();
