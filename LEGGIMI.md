@@ -241,7 +241,7 @@ Dalla v32 il bot **non usa più TREND 2–4H né la sala operativa a consenso** 
 - 5% del capitale per copia, mai oltre il 20% per operazione, massimo 25% del capitale sulle copie di un solo trader, massimo 8 trader seguiti;
 - solo spot, 1x, solo long: niente leva sulle copie;
 - token con liquidità ≥ 20.000 $, niente token nati da meno di 15 minuti (sniper), stessi controlli anti-truffa e anti-honeypot di prima;
-- slippage massimo 1,5%, impatto prezzo massimo 3%;
+- slippage massimo 1,5% (o il valore generale, se più basso), impatto prezzo massimo 3%;
 - stop loss 20%, take profit 40%, uscita quando il trader vende lo stesso token;
 - pausa di qualche minuto prima di ricomprare lo stesso token dallo stesso trader;
 - se le nostre copie di un trader perdono il 30% del capitale, smettiamo di seguirlo in automatico;

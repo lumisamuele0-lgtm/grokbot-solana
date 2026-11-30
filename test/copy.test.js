@@ -17,9 +17,10 @@ test('regole predefinite: 14 giorni, 5% per copia, liquidità 20k, sniper esclus
   assert.strictEqual(RULES.excludeSnipers, true);
   assert.strictEqual(RULES.exitWhenLeaderExits, true);
   assert.strictEqual(RULES.maxExposurePerTraderPct, 25);
-  const r = rulesOf({ copyPct: 8, slippageBps: 200, maxOpen: 4, excludeSnipers: false });
+  const r = rulesOf({ copyPct: 8, slippageBps: 200, maxOpen: 4, excludeSnipers: false, maxPriceImpactPct: 10 });
   assert.strictEqual(r.copyPct, 8);
-  assert.strictEqual(r.maxSlippageBps, 200);
+  assert.strictEqual(r.maxSlippageBps, 150, 'slippage delle copie mai oltre 1,5%'); assert.strictEqual(r.maxPriceImpactPct, 3, 'impatto mai oltre 3%');
+  assert.strictEqual(rulesOf({ slippageBps: 100 }).maxSlippageBps, 100);
   assert.strictEqual(r.maxOpen, 4);
   assert.strictEqual(r.excludeSnipers, false);
 });

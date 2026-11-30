@@ -49,7 +49,10 @@ function rulesOf(cfg) {
   for (const k of Object.keys(RULES)) if (cfg && cfg[k] != null && Number.isFinite(Number(cfg[k]))) o[k] = Number(cfg[k]);
   if (cfg && typeof cfg.excludeSnipers === 'boolean') o.excludeSnipers = cfg.excludeSnipers;
   if (cfg && typeof cfg.exitWhenLeaderExits === 'boolean') o.exitWhenLeaderExits = cfg.exitWhenLeaderExits;
-  if (cfg && cfg.maxSlippageBps == null && cfg.slippageBps != null) o.maxSlippageBps = Number(cfg.slippageBps);
+  // slippage e impatto delle copie: mai più larghi delle regole del copytrading (1,5% / 3%), anche se i valori generali sono più alti
+  if (cfg && cfg.slippageBps != null && Number.isFinite(Number(cfg.slippageBps))) o.maxSlippageBps = Math.min(RULES.maxSlippageBps, Number(cfg.slippageBps));
+  o.maxPriceImpactPct = Math.min(RULES.maxPriceImpactPct, o.maxPriceImpactPct);
+  o.maxSlippageBps = Math.min(RULES.maxSlippageBps, o.maxSlippageBps);
   if (cfg && cfg.maxOpen != null) o.maxOpen = Number(cfg.maxOpen);
   return o;
 }
