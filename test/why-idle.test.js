@@ -47,7 +47,7 @@ test('consenso sotto soglia → «Consenso X% < Y% su SOL» con i migliori candi
   const e = mkEngine({ cfgVersion: 14, pace: 'normale' }); e.cfg.trading = true;
   e.desk.analyze = () => [vote('trend', 1, 0.3), vote('macro', -1, 0.3), vote('news', 0, 0), vote('funding', 0, 0)];
   e.desk.pickCoins(); assert.strictEqual((await e.desk.turn()).length, 0);
-  const w = e.whyIdle(); assert.ok(['consensus', 'agree', 'against'].includes(w.code), w.code); assert.match(w.text, /SOL|BTC|ETH/);
+  assert.ok(['consenso', 'analisti', 'contrari'].includes(e.desk.scan.best[0].why), e.desk.scan.best[0].why); assert.match(e.desk.scan.best[0].symbol, /SOL|BTC|ETH/);
   assert.ok(e.desk.scan.evaluated >= 3 && e.desk.scan.best.length >= 1 && e.desk.scan.best[0].thr === 0.22);
 });
 
@@ -70,10 +70,10 @@ test('MENTORE selettività 1–2: nella sala operativa alza la soglia di qualche
   e.openShort = async (c, margin, plan, side, lev) => { const p = { id: 'x' + Math.random(), mint: c.m, symbol: c.s.symbol, side, lev, costBase: margin, feesBase: 0, entryPrice: 100, openedAt: Date.now(), perp: true, bot: c.bot }; e.book.positions.push(p); return p; };
   e.desk.pickCoins(); const opened = await e.desk.turn();
   assert.ok(opened.length >= 1, 'entra nonostante la selettività 1/3'); assert.ok(e.desk.scan.best[0].thr > 0.22, 'soglia alzata dal Mentore');
-  assert.strictEqual(e.whyIdle().code, 'trading');
+  assert.strictEqual(e.whyIdle().code, 'nofollow', 'copytrading: senza trader seguiti lo dice');
 });
 
-test('interfaccia: pannello «Perché non entra» in Home, collegato a s.why, con Avvia/Riarma', () => {
+test('interfaccia: pannello di stato del copytrading in Home, collegato a s.why, con Avvia/Riarma', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8'); const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  assert.match(html, /id="whyBox"/); assert.match(html, /Perché non entra/); assert.match(js, /function renderWhy\(s\)/); assert.match(js, /data-a="rearm"/); assert.match(js, /a === 'rearm'/);
+  assert.match(html, /id="whyBox"/); assert.match(html, /Stato del copytrading/); assert.match(js, /function renderWhy\(s\)/); assert.match(js, /data-a="rearm"/); assert.match(js, /a === 'rearm'/);
 });

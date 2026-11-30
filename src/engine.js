@@ -87,6 +87,7 @@ class Engine extends EventEmitter {
     // SALA OPERATIVA: 12 analisti emettono segnali, 2 trader (Alpha, Omega) li sommano con un consenso pesato e sono gli unici che operano
     this.desk = new Desk(this);
     this.trend = new (require('./trend').Trend)(this); // TREND 2–4H: segnali di ingresso di Alpha e Omega
+    this.copy = new (require('./copy').Copy)(this); // COPYTRADING: classifica Pump.fun + copia swap dei trader seguiti
     // MENTE: cervello neurale, memoria di formazione, ricerca web e laboratorio campione/sfidanti per ognuno dei 14 bot
     this.mind = new Mind(this, BOT_IDS, { dataDir });
     // UNIVERSO: tutte le cripto scambiabili su Solana (Jupiter) + i token del tuo Phantom, con filtri di sicurezza
@@ -169,13 +170,9 @@ class Engine extends EventEmitter {
     setTimeout(() => every(5 * 60000, () => this.mentorReview()), 20000);
     every(20000, () => this.refreshBalances());
     every(3600000, () => this.market.refreshEur());
-    if (process.env.NO_RESEARCH !== '1') this.research.start();
-    if (process.env.NO_RESEARCH !== '1') setTimeout(() => every(60000, () => this.trend.refresh()), 3000); // candele 4h: scaricate una volta per candela
-    every(1000, () => this.desk.tick());
-    if (process.env.NO_MIND !== '1') { setTimeout(() => every(30000, () => this.mind.tick()), 25000); if (process.env.NO_RESEARCH !== '1') setTimeout(() => every(90000, () => this.mind.webTick().catch((e) => this.log('MENTORE', `ricerca web: ${e.message}`, 'warn'))), 45000); }
-    // universo: al primo elenco pronto si sceglie subito il radar e si fa una VERIFICA immediata (senza aspettare il giro da 60 s)
-    let uniFirst = true;
-    if (process.env.NO_UNIVERSE !== '1') setTimeout(() => every(60000, () => this.universe.refresh().then(() => { if (uniFirst && this.universe.list().length) { uniFirst = false; try { this.desk.pickCoins(); } catch {} return this.scan(); } }).catch((e) => this.log('SCANSIONE', `universo cripto: ${e.message}`, 'warn'))), 4000);
+    // copytrading: classifica anche a bot in pausa; i swap si copiano solo con «Avvia»
+    setTimeout(() => this.copy.refreshBoard().catch((e) => this.log('CLASSIFICA', e.message, 'warn')), 1500);
+    every(10 * 60000, () => this.copy.refreshBoard().catch((e) => this.log('CLASSIFICA', e.message, 'warn')));
     if (process.env.BOT_WALLET_PASSWORD && this.ks.exists()) {
       try { this.ks.unlock(process.env.BOT_WALLET_PASSWORD); this.log('SISTEMA', 'Portafoglio del bot sbloccato da variabile d\'ambiente'); } catch (e) { this.log('SISTEMA', `Sblocco automatico fallito: ${e.message}`, 'error'); }
     }
@@ -298,7 +295,7 @@ class Engine extends EventEmitter {
       if (block) {
         this.bump('RISCHIO'); this.agent('RISCHIO', `REALE in attesa: ${block}`, 'block');
         if (now - (this.analysisRejectTs.REALBLOCK || 0) > 30 * 60000) { this.analysisRejectTs.REALBLOCK = now; this.log('RISCHIO', `${block} Nessun ordine reale; le posizioni già aperte restano gestite.`, 'warn'); }
-      } else await this.desk.turn(now);
+      } else await this.copy.tick(now);
     } finally { this.busy = false; }
   }
 
@@ -578,48 +575,9 @@ class Engine extends EventEmitter {
   }
   // «Perché non entra»: il blocco principale in questo momento, in italiano semplice. code = chiave stabile, level: ok | info | warn | stop
   whyIdle(now = Date.now()) {
-    const cfg = this.cfg; const b = this.book; const d = this.desk; const pct = (x) => `${Math.round(x * 100)}%`;
-    const R = (code, level, text, extra = {}) => ({ code, level, text, ...extra });
-    if (b.killed) return R('kill', 'stop', `Kill switch scattato${b.killReason ? ` (${b.killReason})` : ''}: nessuna operazione. Premi «Riarma» e poi «Avvia».`, { action: 'rearm' });
-    if (!cfg.trading) return R('paused', 'stop', 'In pausa: premi «Avvia» per far lavorare Alpha e Omega (dopo ogni aggiornamento dell\'app il bot riparte in pausa).', { action: 'start' });
-    if (cfg.mode === 'REAL' && !this.ks.kp) return R('locked', 'stop', 'REALE: portafoglio del bot bloccato. Sbloccalo con la password nella scheda Wallet.');
-    if (!this.lastPriceOk || now - this.lastPriceOk > 60000) return R('prices', 'warn', 'Prezzi non aggiornati (Jupiter/DexScreener non rispondono): riprovo da solo ogni pochi secondi.');
-    const eb = this.entryBlock(); if (eb) return R('real-block', 'stop', `REALE: spot disattivato e leva in attesa del test con 5-10 USDC. Nessuna operazione possibile: attiva «Spot REALE» in Impostazioni oppure torna in SIMULAZIONE.`);
-    const br = d.checkBreaker(now); if (br) return R('breaker', 'stop', `Limite perdita giornaliera raggiunto (−${br.pct}% ≥ ${br.limit}%): nessun nuovo ingresso fino a mezzanotte. Le posizioni aperte restano protette.`);
-    const lim = S.checkLimits({ equity: this.equity(), startEquity: b.startEquity, dayStartEquity: b.dayStartEquity, openCount: b.positions.length, cfg });
-    if (!lim.canOpen) return R(b.positions.length >= cfg.maxOpen ? 'max-open' : 'limits', 'info', b.positions.length >= cfg.maxOpen ? `Già ${b.positions.length} posizioni aperte (massimo ${cfg.maxOpen}): nuovi ingressi quando se ne chiude una. Puoi alzare il massimo in Impostazioni.` : lim.reason);
-    const minTrade = cfg.baseCurrency === 'SOL' ? 0.01 : 2; const cash = this.cash();
-    if (cash < minTrade) return R('cash', 'info', `Liquidità esaurita: tutto il capitale è già nelle ${b.positions.length} posizioni aperte. Nuovi ingressi quando se ne chiude una; con «Per operazione» al 12% circa ci stanno 8 o più posizioni.`);
-    const eq = this.equity(); const notional = b.positions.reduce((a, p) => a + p.costBase * (p.lev || 1), 0);
-    if (eq > 0 && notional >= eq * (cfg.maxExposurePct / 100) - minTrade) return R('exposure', 'info', `Esposizione massima raggiunta (${Math.round((notional / eq) * 100)}% su ${cfg.maxExposurePct}% del capitale).`);
-    const xs = ['alpha', 'omega'].map((id) => ({ id, x: d.xState(id), paused: d.isPaused(id) }));
-    const off = xs.filter((y) => y.paused || y.x.restUntil > now);
-    const pb = this.perpBlock(), sb = this.spotBlock();
-    if (off.length === 2) return R('traders', 'warn', `Alpha e Omega ${off.every((y) => y.paused) ? 'messi in pausa da te (scheda Trader)' : 'in pausa di ricalibrazione dopo 3 perdite di fila (2 minuti)'}.`);
-    const sc = d.scan; const last = (b.positions.map((p) => p.openedAt).sort((x, y) => y - x)[0]) || 0;
-    if (last && now - last < 3 * 60e3) return R('trading', 'ok', `Operativo: ultima entrata ${Math.max(0, Math.round((now - last) / 60e3))} min fa. ${b.positions.length}/${cfg.maxOpen} posizioni aperte.`);
-    if (!sc || now - sc.t > Math.max(60e3, cfg.cycleSec * 3000)) return R('starting', 'info', 'Avvio: gli analisti stanno caricando prezzi e candele (serve circa 1 minuto).');
-    if (cfg.trendOn && sc.trend && !sc.trend.cands) {
-      const v = this.trendView(now); const ready = v.assets.filter((q) => q.ready); const hhmm = new Date(v.nextCheck).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' });
-      const tx = ready.length ? ready.map((q) => `${q.asset} ${q.trend}`).join(', ') : 'candele a 4h in caricamento';
-      return R('trend', 'info', `TREND 2–4H: nessun segnale nuovo (incrocio delle medie a 4 ore nel verso della EMA 200). Prossima candela a 4h alle ${hhmm}. Ora: ${tx}.${sc.trend.blocked ? ` ${sc.trend.blocked}` : ''}`, { scan: sc });
-    }
-    if (cfg.trendOn && sc.trend && sc.trend.cands && !sc.refused) { const x = sc.best[0]; return R('ready', 'ok', `${x.name} ha un segnale TREND su ${x.symbol} ${x.side}: entra al prossimo giro.`, { scan: sc }); }
-    if (!sc.evaluated) {
-      if (sc.loading.length && sc.reasons.candele >= sc.coins - sc.reasons.verifica) return R('candles', 'info', `Candele in caricamento (${sc.loading.map((l) => `${l.symbol} ${l.n}/60`).join(', ')}): entro qualche minuto gli analisti possono votare.`);
-      if (sc.reasons.cooldown) return R('cooldown', 'info', `Tutte le cripto libere sono in pausa di ${cfg.cooldownMin} min dopo l'ultima uscita (cooldown).`);
-      if (sc.reasons.posizione) return R('held', 'info', 'Tutte le cripto sul radar hanno già una posizione aperta.');
-      return R('no-market', 'info', `Nessun mercato disponibile in questo giro${pb ? ' (REALE: leva in attesa del test)' : sb ? ` (${sb})` : ''}.`);
-    }
-    const top = sc.best[0]; const x = top;
-    const extra = { scan: sc };
-    if (x.block) return R('mentor', 'info', `${x.name} su ${x.symbol} ${x.side}: ${x.block}.`, extra);
-    if (x.why === 'consenso') return R('consensus', 'info', `Consenso ${pct(x.score)} < ${pct(x.thr)} su ${x.symbol} ${x.side} (${x.name}, ${x.yes} analisti d'accordo). Mercato senza segnali forti: si entra appena il consenso sale.`, extra);
-    if (x.why === 'analisti') return R('agree', 'info', `${x.symbol} ${x.side}: consenso ${pct(x.score)} ok ma solo ${x.yes} analisti d'accordo (ne servono ${x.need} per ${x.name}).`, extra);
-    if (x.why === 'contrari') return R('against', 'info', `${x.symbol} ${x.side}: tanti analisti contro quanti a favore (${x.yes} sì, ${x.no} no).`, extra);
-    if (sc.refused) return R('refused', 'warn', `${x.name} voleva entrare su ${x.symbol} ma il controllo rischio ha detto no: ${sc.refused}`, extra);
-    return R('ready', 'ok', `${x.name} pronto su ${x.symbol} ${x.side} (consenso ${pct(x.score)} ≥ ${pct(x.thr)}): entra al prossimo giro.`, extra);
+    return this.copy.whyIdle(now);
   }
+
   leverage() { return Math.min(P.MAX_LEV, snapLeverage(this.cfg.leverage)); } // 2x / 5x / 10x, limite rigido 10x
   // leva di una singola operazione: mai sotto la leva impostata (minimo 5x), mai sopra il limite rigido 10x
   tradeLev(req) { const base = this.leverage(); if (req == null) return base; return Math.min(P.MAX_LEV, Math.max(base, snapLeverage(Number(req) || base))); }
@@ -706,9 +664,11 @@ class Engine extends EventEmitter {
     const tr = { id: p.id, side: p.side, perp: true, lev: p.lev, symbol: p.symbol, mint: p.mint, openedAt: p.openedAt, closedAt: now, costBase: origCost, outBase: valueBase + (p.partOut || 0), pnl: totalPnl, pnlPct: (totalPnl / origCost) * 100,
       fees: (p.origFees != null ? p.origFees : p.feesBase) + (p.partFees || 0) + feeBase + p.perpFeesUsd / bu, perpFeesUsd: p.perpFeesUsd, entryPrice: p.entryPrice, exitPrice: px,
       reason: nParts ? `${reason} · ${nParts} ${nParts === 1 ? 'presa parziale' : 'prese parziali'}` : reason, partials: p.partials || [], sigOpen: null, sigClose: null, mode: cfg.mode, estimated: false, feat: p.feat || [], ...this.postFields(p), strat: p.edge ? 'trend' : null, votes: p.votes || null, consensus: p.consensus != null ? p.consensus : null, bot: p.bot || null, brainVer: p.brainVer != null ? p.brainVer : null };
+    tr.copy = p.copy || null;
     b.trades.unshift(tr); if (b.trades.length > 500) b.trades.pop();
     this.mentorLearn(tr);
-    try { this.desk.onClose(tr); } catch (e) { this.log('MENTORE', `pesi analisti: ${e.message}`, 'warn'); }
+    if (!tr.copy) { try { this.desk.onClose(tr); } catch (e) { this.log('MENTORE', `pesi analisti: ${e.message}`, 'warn'); } }
+    try { if (this.copy) this.copy.onClose(tr); } catch (e) { this.log('COPY', e.message, 'warn'); }
     this.bump('SORVEGLIANZA');
     const t = `${dir > 0 ? 'venduto' : 'ricomprato'} $${p.symbol} (chiuso ${p.side} ${p.lev}x) · ${tr.reason} · ${totalPnl >= 0 ? '+' : ''}${this.fmtBase(totalPnl)} (${tr.pnlPct >= 0 ? '+' : ''}${tr.pnlPct.toFixed(2)}% sul margine)`;
     this.agent('SORVEGLIANZA', t, totalPnl >= 0 ? 'win' : 'loss', { token: p.symbol, pnl: totalPnl, side: p.side });
@@ -838,9 +798,11 @@ class Engine extends EventEmitter {
       const tr = { id: p.id, symbol: p.symbol, mint: p.mint, openedAt: p.openedAt, closedAt: Date.now(), costBase: origCost, outBase: valueBase + (p.partOut || 0), pnl: totalPnl, pnlPct: (totalPnl / origCost) * 100,
         fees: (p.origFees != null ? p.origFees : p.feesBase) + (p.partFees || 0) + feeBase, reason: nParts ? `${reason} · ${nParts} ${nParts === 1 ? 'presa parziale' : 'prese parziali'}` : reason, partials: p.partials || [],
         sigOpen: p.sigOpen, sigClose: sig, mode: cfg.mode, estimated, feat: p.feat || [], side: 'LONG', lev: 1, entryPrice: p.entryPrice, exitPrice: this.priceBase(p.mint) || p.entryPrice, ...this.postFields(p), strat: p.edge ? 'trend' : null, votes: p.votes || null, consensus: p.consensus != null ? p.consensus : null, bot: p.bot || null, brainVer: p.brainVer != null ? p.brainVer : null };
+      tr.copy = p.copy || null;
       b.trades.unshift(tr); if (b.trades.length > 500) b.trades.pop();
       this.mentorLearn(tr);
-      try { this.desk.onClose(tr); } catch (e) { this.log('MENTORE', `pesi analisti: ${e.message}`, 'warn'); }
+      if (!tr.copy) { try { this.desk.onClose(tr); } catch (e) { this.log('MENTORE', `pesi analisti: ${e.message}`, 'warn'); } }
+    try { if (this.copy) this.copy.onClose(tr); } catch (e) { this.log('COPY', e.message, 'warn'); }
       this.bump('SORVEGLIANZA');
       const t = `venduto $${p.symbol} · ${tr.reason} · ${totalPnl >= 0 ? '+' : ''}${this.fmtBase(totalPnl)}${nParts ? ` (${tr.pnlPct >= 0 ? '+' : ''}${tr.pnlPct.toFixed(2)}% complessivo)` : ''}`;
       this.agent('SORVEGLIANZA', t, totalPnl >= 0 ? 'win' : 'loss', { token: p.symbol, pnl: totalPnl });
@@ -1219,6 +1181,8 @@ class Engine extends EventEmitter {
       brains: { on: this.mind.on(), bots },
       lab: { today: { runs: runsToday.length, promotions: runsToday.filter((x) => x.promoted).length, rejections: runsToday.filter((x) => !x.promoted).length }, totals: { ...lab.totals } },
       why: { code: why.code, level: why.level, text: why.text },
+      strategy: 'copytrading',
+      copy: this.copy ? (() => { const v = this.copy.view(now); return { ...v, board: v.board.slice(0, 10), boardCount: v.board.length }; })() : null,
     };
   }
   snapshot() {
@@ -1234,12 +1198,12 @@ class Engine extends EventEmitter {
         return { id: p.id, side: p.side, perp: true, lev: p.lev, symbol: p.symbol, mint: p.mint, costBase: p.costBase, value: val, pnl, pnlPct: (pnl / p.costBase) * 100,
           entryPrice: p.entryPrice, price: px, priceUnit: 'USD', sl: p.entryPrice * (1 + (dn * p.slPct) / 100), tp: p.entryPrice * (1 - (dn * p.tpPct) / 100), slPct: p.slPct, tpPct: p.tpPct, openedAt: p.openedAt, sigOpen: null,
           liqPrice: st ? st.liqPrice : p.liqPrice, sizeUsd: p.sizeUsd, collateralUsd: p.collateralUsd, borrowUsd: st ? st.borrowUsd : p.borrowUsd, perpFeesUsd: (p.perpFeesUsd || 0) + (st ? st.borrowUsd - (p.borrowUsd || 0) : 0),
-          votes: p.votes || null, consensus: p.consensus != null ? p.consensus : null, bot: p.bot || null, ...this.exitView(p) };
+          votes: p.votes || null, consensus: p.consensus != null ? p.consensus : null, bot: p.bot || null, copy: p.copy || null, ...this.exitView(p) };
       }
       const px = this.priceBase(p.mint); const val = px ? p.qty * px : p.costBase;
       return { id: p.id, side: 'LONG', lev: 1, symbol: p.symbol, mint: p.mint, costBase: p.costBase, value: val, pnl: val - p.costBase - p.feesBase, pnlPct: ((val - p.costBase - p.feesBase) / p.costBase) * 100,
         entryPrice: p.entryPrice, price: px, sl: p.entryPrice * (1 - p.slPct / 100), tp: p.entryPrice * (1 + p.tpPct / 100), slPct: p.slPct, tpPct: p.tpPct, openedAt: p.openedAt, sigOpen: p.sigOpen,
-        spot: true, votes: p.votes || null, consensus: p.consensus != null ? p.consensus : null, bot: p.bot || null, ...this.exitView(p) };
+        spot: true, votes: p.votes || null, consensus: p.consensus != null ? p.consensus : null, bot: p.bot || null, copy: p.copy || null, ...this.exitView(p) };
     });
     const hist = b.equityHist; const step = Math.max(1, Math.ceil(hist.length / 240));
     const ws = [...this.watch.entries()].map(([m, w]) => { const s = this.market.stats[m] || {}; return { mint: m, symbol: w.symbol, core: w.core, priceUsd: this.market.usd(m), change1h: s.change1h, liq: s.liquidityUsd, candles: (this.market.candles[m] || []).length }; });
@@ -1276,6 +1240,7 @@ class Engine extends EventEmitter {
       user: { address: this.st.userWallet, withdrawAddress: this.st.withdrawAddress, balances: this.userBal ? { sol: this.userBal.sol, usdc: this.userBal.tokens[USDC] ? this.userBal.tokens[USDC].ui : 0 } : null },
       realTxs: this.st.realTxs.slice(0, 30), deposits: this.st.deposits.slice(0, 10),
       live: Date.now() - this.lastPriceOk < 45000, lastErr: this.lastErr,
+      copy: this.copy ? this.copy.view() : null,
     };
   }
 }

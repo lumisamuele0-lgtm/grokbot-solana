@@ -18,8 +18,9 @@ const JUP = CORE.find((t) => t.symbol === 'JUP').mint;
 function candles(n = 200, drift = 0.0005, base = 100) { const out = []; const t = Date.now() - n * 60000; for (let i = 0; i < n; i++) { const c = base * (1 + drift * i) + base * 0.003 * Math.sin(i * 1.3); out.push({ t: t + i * 60000, o: c, h: c * 1.001, l: c * 0.999, c, v: 1000 }); } return out; }
 function mkEngine(cfg = {}) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbtrend-'));
-  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ budget: 1000, baseCurrency: 'USDC', ...cfg }));
+  fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ budget: 1000, baseCurrency: 'USDC', trendOn: true, brainOn: true, ...cfg }));
   const e = new Engine({ dataDir: d, keystore: new Keystore(path.join(d, 'w.json')) });
+  e.cfg.trendOn = cfg.trendOn ?? true; // copytrading: TREND spento di default, qui acceso per testare il modulo
   const now = Date.now(); e.market.prices[USDC] = { usd: 1, ts: now }; e.market.candles[SOL] = candles(200, 0.0008, 100); e.market.prices[SOL] = { usd: 100, ts: now };
   e.market.prices[JUP] = { usd: 0.5, ts: now }; e.market.stats[JUP] = { symbol: 'JUP', decimals: 6 };
   e.market.safety[JUP] = { ts: now, rugScore: 1, danger: [], holderRisk: false, mintAuthority: null, freezeAuthority: null, token2022Ext: false, decimals: 6 };
@@ -33,7 +34,7 @@ test('parametri scelti dalla ricerca: perps 4h EMA 20/100 + EMA 200, stop 4 ATR,
   assert.deepStrictEqual(T.PARAMS.perp, { tf: '4h', fast: 20, slow: 100, trend: 200, atrN: 14, slAtr: 4, trailAtr: 8, act: 1, maxHoldDays: 21, longOnly: false });
   assert.deepStrictEqual(T.PARAMS.spot, { tf: '4h', fast: 10, slow: 30, trend: 200, atrN: 14, slAtr: 1.5, trailAtr: 8, act: 1, maxHoldDays: 21, longOnly: true });
   assert.deepStrictEqual(T.PERP_ASSETS, ['SOL', 'BTC', 'ETH']); for (const a of T.SPOT_ASSETS) assert.ok(CORE.some((t) => t.symbol === a), `${a} è una cripto CORE`);
-  assert.strictEqual(C.DEFAULTS.trendOn, true); assert.strictEqual(C.DEFAULTS.riskPerTradePct, 1); assert.deepStrictEqual(C.LIMITS.riskPerTradePct, [0.5, 3]); assert.deepStrictEqual(C.LIMITS.maxTradePct, [1, 20]);
+  assert.strictEqual(C.DEFAULTS.trendOn, false); /* copytrading: TREND spento, il modulo resta testabile */ assert.strictEqual(C.DEFAULTS.riskPerTradePct, 1); assert.deepStrictEqual(C.LIMITS.riskPerTradePct, [0.5, 3]); assert.deepStrictEqual(C.LIMITS.maxTradePct, [1, 20]);
 });
 
 test('candele 4h allineate a UTC: blocco iniziale incompleto e blocco non chiuso scartati', () => {
@@ -94,10 +95,10 @@ test('Omega: compra spot CORE solo sul segnale LONG a 4h, con controlli anti-tru
   jup.quote = stubQuote(e2, JUP); try { e2.desk.pickCoins(); assert.strictEqual((await e2.desk.turn()).length, 0, 'token rischioso scartato'); } finally { jup.quote = real; }
 });
 
-test('senza segnale nessun ingresso (anche con consenso fortissimo), spiegato in «Perché non entra»', async () => {
+test('senza segnale nessun ingresso (anche con consenso fortissimo)', async () => {
   const e = mkEngine(); e.cfg.trading = true; e.desk.analyze = () => ['trend', 'momentum', 'breakout', 'mtf'].map((id) => ({ id, dir: -1, conf: 1, why: 't' }));
   e.trend.signal = () => null; e.desk.pickCoins();
-  assert.strictEqual((await e.desk.turn()).length, 0); const w = e.whyIdle(); assert.strictEqual(w.code, 'trend'); assert.match(w.text, /Prossima candela a 4h/);
+  assert.strictEqual((await e.desk.turn()).length, 0); assert.ok(e.desk.scan.trend && !e.desk.scan.trend.cands); assert.strictEqual(e.whyIdle().code, 'nofollow', '«Perché non entra» ora spiega il copytrading');
 });
 
 test('kill switch, limite giornaliero, perps REALE bloccati, Spot REALE spento, lati disattivati: nessun ingresso', async () => {

@@ -1,7 +1,7 @@
 {
   "name": "grokbot-solana",
   "version": "1.0.0",
-  "description": "Bot di trading automatico su Solana (Phantom + Jupiter), interfaccia in italiano",
+  "description": "Copytrading su Solana: segue i migliori trader di Pump.fun (Phantom + Jupiter), interfaccia in italiano",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

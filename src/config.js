@@ -1,6 +1,6 @@
 'use strict';
 const { CORE, OLD_MEMES } = require('./tokens');
-const CFG_VERSION = 16; // aumenta quando cambiano i default da applicare anche alle installazioni esistenti
+const CFG_VERSION = 17; // aumenta quando cambiano i default da applicare anche alle installazioni esistenti
 const DEFAULTS = {
   cfgVersion: CFG_VERSION,
   mode: 'SIM', // SIM | REAL
@@ -52,8 +52,13 @@ const DEFAULTS = {
   // RITMO della sala operativa: prudente | normale | aggressivo (velocità di scansione, soglie di consenso, ingressi per giro,
   // cooldown, radar). NON cambia stop, tetto 20% per operazione, limite di perdita giornaliera, kill switch, anti-truffa, REALE.
   pace: 'aggressivo',
-  // TREND 2–4H (Alpha perps + Omega spot): ingressi solo sui segnali a 4 ore, rischio fisso per operazione (perdita allo stop ≈ riskPerTradePct% del capitale)
-  trendOn: true, riskPerTradePct: 1,
+  // TREND/cervello: spenti (la sala operativa è stata sostituita dal copytrading). I campi restano così una config vecchia si carica senza errori.
+  trendOn: false, riskPerTradePct: 1, brainOn: false, webResearch: false,
+  // COPYTRADING (tutti regolabili in Impostazioni)
+  minDays: 14, minTrades: 12, minWinRate: 45, minPnlSol: 1, minPnlPct: 10, maxTradesPerDay: 40,
+  excludeSnipers: true, sniperMinAgeMin: 15, minLiqUsd: 20000,
+  copyPct: 5, maxFollowed: 8, maxExposurePerTraderPct: 25, dropDrawdownPct: 30,
+  exitWhenLeaderExits: true, tpPct: 40, slPct: 20, pollSec: 20,
 };
 // preset del Ritmo (cycleSec, cooldownMin e maxWatch vengono copiati nella configurazione quando scegli il Ritmo; il resto è letto al volo)
 const PACE = {
@@ -70,6 +75,9 @@ const LIMITS = {
   slMaxPct: [1, 40], rewardRisk: [0.8, 6], maxHoldMin: [5, 10080], tp1R: [0.3, 10], tp1Pct: [5, 90], tp2R: [0.5, 20], tp2Pct: [0, 90], beBufferPct: [0, 5], trailActR: [0.2, 10], trailAtrMult: [0.3, 6], memeExitMult: [0.3, 1.5], timeStopMin: [5, 10080], timeStopMinGainPct: [-20, 50], reversalPct: [0.5, 50], leverage: [1, 10], cooldownMin: [0, 1440], cycleSec: [3, 600], minLiquidityUsd: [0, 1e9],
   minVolume24hUsd: [0, 1e10], minPairAgeMin: [0, 600000], minMcapUsd: [0, 1e12], maxPump1hPct: [1, 1000], maxDump24hPct: [1, 100],
   maxRugScore: [0, 100], uniMinLiqUsd: [50000, 1e10], uniMinVol24hUsd: [50000, 1e11], uniMinMcapUsd: [1e6, 1e13], uniMinAgeDays: [1, 3650], uniMinOrganic: [0, 100], uniMaxTopHoldersPct: [5, 100], memeMinLiqUsd: [20000, 1e10], memeMinVol24hUsd: [20000, 1e11], memeMinMcapUsd: [250000, 1e13], memeMinAgeHours: [6, 87600], memeMinOrganic: [0, 100], memeMaxTopHoldersPct: [5, 80], maxWatch: [1, 30], priorityFeeMaxLamports: [0, 5000000], simPriorityLamports: [0, 5000000],
+  minDays: [7, 90], minTrades: [3, 200], minWinRate: [0, 100], minPnlSol: [0, 1e6], minPnlPct: [0, 1000], maxTradesPerDay: [2, 200],
+  sniperMinAgeMin: [1, 1440], minLiqUsd: [1000, 1e9], copyPct: [0.5, 20], maxFollowed: [1, 20], maxExposurePerTraderPct: [5, 100], dropDrawdownPct: [5, 80],
+  tpPct: [5, 200], slPct: [5, 60], pollSec: [10, 120],
 };
 const LEVERAGES = [5, 10];
 // solo 5x o 10x: sotto 5 → 5x (leva minima voluta da Samuele), sopra 10 → 10x, in mezzo l'opzione più vicina
@@ -125,6 +133,14 @@ const MIGRATIONS = {
   // v16: TREND 2–4H (scelta di Samuele) per Alpha e Omega, rischio 1% per operazione; Omega attivo (opera solo sui segnali spot a 4h).
   // Toglie i campi della versione TREND 4H annullata (v15). Margine massimo 20%, leva, limiti, kill switch, REALE, PIN e wallet invariati.
   16: (c) => { delete c.edgeOn; c.trendOn = true; c.riskPerTradePct = 1; c.spotLongs = true; },
+  // v17: copytrading al posto di TREND/analisti. Si applicano le regole predefinite; SIM, spot REALE spento, limiti, kill switch, PIN e wallet invariati. Lo storico SIM resta nei libri.
+  17: (c) => {
+    c.trendOn = false; c.brainOn = false; c.webResearch = false; c.spotLongs = true; c.realSpot = !!c.realSpot;
+    const d = DEFAULTS;
+    for (const k of ['minDays','minTrades','minWinRate','minPnlSol','minPnlPct','maxTradesPerDay','sniperMinAgeMin','minLiqUsd','copyPct','maxFollowed','maxExposurePerTraderPct','dropDrawdownPct','tpPct','slPct','pollSec']) if (c[k] == null) c[k] = d[k];
+    if (typeof c.excludeSnipers !== 'boolean') c.excludeSnipers = true;
+    if (typeof c.exitWhenLeaderExits !== 'boolean') c.exitWhenLeaderExits = true;
+  },
   4: (c) => { c.scanMemes = false; const extra = (Array.isArray(c.tokens) ? c.tokens : []).filter((m) => !OLD_MEMES.includes(m) && !CORE.some((t) => t.mint === m)); c.tokens = [...CORE.map((t) => t.mint), ...extra]; if ((c.maxWatch || 0) < CORE.length + 1) c.maxWatch = CORE.length + 1; },
 };
 // Protezione al caricamento: una configurazione salvata da una versione più nuova poi annullata viene riportata a questa versione

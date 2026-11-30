@@ -251,6 +251,9 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
   app.post('/api/mode', wrap(async (req) => { await engine.setMode(req.body.mode === 'REAL' ? 'REAL' : 'SIM', typeof req.body.confirm === 'string' ? req.body.confirm.slice(0, 64) : undefined); }));
   app.post('/api/reset-sim', wrap(async () => { engine.resetSim(); }));
   app.post('/api/rearm', wrap(async () => { engine.rearm(); }));
+  app.post('/api/copy/follow', wrap(async (req) => { const w = V.str(req.body.wallet || req.body.id, { min: 32, max: 44, re: /^[1-9A-HJ-NP-Za-km-z]+$/, name: 'Wallet' }); return engine.copy.follow(w); }));
+  app.post('/api/copy/unfollow', wrap(async (req) => { const w = V.str(req.body.wallet || req.body.id, { min: 32, max: 44, re: /^[1-9A-HJ-NP-Za-km-z]+$/, name: 'Wallet' }); return engine.copy.unfollow(w, typeof req.body.reason === 'string' ? req.body.reason.slice(0, 80) : undefined); }));
+  app.post('/api/copy/refresh', wrap(async () => { await engine.copy.refreshBoard(true); return engine.copy.view(); }));
   // sala operativa: metti in pausa o riattiva un trader (Alpha/Omega) o escludi un analista dal consenso (le posizioni aperte restano gestite)
   app.post('/api/bot/pause', wrap(async (req) => {
     const id = V.str(req.body.id, { min: 2, max: 24, re: /^[a-z]+$/, name: 'Bot' });

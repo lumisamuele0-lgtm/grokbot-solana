@@ -111,7 +111,7 @@ function mkEngine() {
   return { e, d };
 }
 test('integrazione: pensiero dei bot, cervello e ricerca nella vista; impostazioni v13; salvataggio CIFRATO del cervello e della memoria', async () => {
-  const { e, d } = mkEngine(); assert.strictEqual(e.cfg.brainOn, true); assert.strictEqual(e.cfg.webResearch, true);
+  const { e, d } = mkEngine(); e.cfg.brainOn = true; e.cfg.webResearch = true; assert.strictEqual(e.mind.on(), true);
   const c = []; const t0 = Date.now() - 200 * 60000; for (let i = 0; i < 200; i++) { const p = 100 * (1 + 0.0006 * i); c.push({ t: t0 + i * 60000, o: p, h: p * 1.001, l: p * 0.999, c: p, v: 1 }); }
   for (const m of Object.keys(P.SHORT_MARKETS)) { e.market.candles[m] = c.slice(); e.market.prices[m] = { usd: 100, ts: Date.now() }; }
   e.desk.pickCoins(); e.cfg.trading = true; await e.desk.turn();
@@ -142,9 +142,9 @@ test('il cervello non scavalca i limiti: con fiducia massima nessun ingresso olt
   const cf = e.mind.brains.confFactor('trend', rnd()); assert.ok(cf.f <= 1.2 + 1e-9);
 });
 
-test('interfaccia: sezioni Cervello e Progresso, pensiero/memoria/web per bot, interruttori in Impostazioni; «Perché non entra» intatto', () => {
+test('interfaccia: dashboard copytrading, classifica, regole e stato, niente script inline', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8'); const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
-  for (const id of ['brainSum', 'progress', 'progBtn', 'whyBox']) assert.match(html, new RegExp(`id="${id}"`));
-  for (const k of ['function mindHtml', 'function progressSheet', 'function chartSvg', 'data-t="brainOn"', 'data-t="webResearch"', 'data-bweb', 'data-broll', 'data-blab', '/api/brain/web', '/api/brain/rollback', '/api/brain/lab', 'Pensiero', 'Memoria', 'Ricerca web']) assert.ok(js.includes(k), k);
+  for (const id of ['dashGrid', 'whyBox', 'vBoard', 'copyRules', 'boardList']) assert.match(html, new RegExp(`id="${id}"`));
+  for (const k of ['function renderBoard', 'function renderDash', 'function renderCopyRules', '/api/copy/follow', '/api/copy/unfollow', 'data-follow', 'Classifica trader']) assert.ok((js+html).includes(k), k);
   assert.ok(!/<script>/.test(html), 'nessuno script inline (CSP)');
 });

@@ -221,6 +221,36 @@ In Aggressivo le pause del Mentore dopo le perdite durano la metà e un trader i
 - I parametri cambiano a seconda del periodo su cui si scelgono.
 - Nessun guadagno è garantito.
 
+## 9f. COPYTRADING (dalla cache v32): copia i trader migliori
+
+Dalla v32 il bot **non usa più TREND 2–4H né la sala operativa a consenso** per aprire posizioni: copia gli acquisti spot dei trader che scegli tu dalla **Classifica trader**. TREND e analisti restano nel codice (spenti, `trendOn:false`) così una configurazione vecchia si carica senza errori. Lo storico SIM non viene cancellato.
+
+**Fonti dati (gratuite, senza chiave)**
+- **Pump.fun** – classifica PnL pubblica settimanale e mensile (`frontend-api-v3.pump.fun/pnl-leaderboard`). Fonte principale.
+- **DexScreener** – liquidità ed età del token prima di ogni copia.
+- **RPC Solana** – ultime transazioni dei trader seguiti, per riconoscere i loro acquisti e vendite.
+- **Phantom** – non pubblica una classifica di trader: compare come fonte «non disponibile», nessun numero inventato. Deposito, prelievo e collegamento Phantom restano come prima.
+
+**Filtri per entrare in classifica (regolabili in Impostazioni)**
+- presente sia nella classifica mensile sia in quella settimanale (proxy onesto di «coerente su almeno 14 giorni»);
+- almeno 12 posizioni nel mese, PnL **realizzato** mensile ≥ 1 SOL, rendimento ≥ 10%;
+- al massimo 40 posizioni al giorno (oltre è probabilmente un bot);
+- win rate minimo 45% **solo se calcolato da noi**: Pump.fun non lo pubblica, quindi compare «n/d».
+
+**Regole di copia (default)**
+- 5% del capitale per copia, mai oltre il 20% per operazione, massimo 25% del capitale sulle copie di un solo trader, massimo 8 trader seguiti;
+- solo spot, 1x, solo long: niente leva sulle copie;
+- token con liquidità ≥ 20.000 $, niente token nati da meno di 15 minuti (sniper), stessi controlli anti-truffa e anti-honeypot di prima;
+- slippage massimo 1,5%, impatto prezzo massimo 3%;
+- stop loss 20%, take profit 40%, uscita quando il trader vende lo stesso token;
+- pausa di qualche minuto prima di ricomprare lo stesso token dallo stesso trader;
+- se le nostre copie di un trader perdono il 30% del capitale, smettiamo di seguirlo in automatico;
+- i wallet seguiti si controllano ogni 20 secondi; alla prima lettura si salva solo il punto di partenza (non si copiano trade vecchi).
+
+**Sicurezza invariata**: SIMULAZIONE di default, Spot REALE spento finché non lo attivi, leva e short REALI bloccati, limite di perdita giornaliera, kill switch, PIN, wallet cifrato. Dopo ogni aggiornamento l'app riparte **in pausa**: premi «Avvia».
+
+**Limiti onesti**: copiamo con qualche secondo di ritardo (controllo ogni 20 s + conferma), quindi prezzo d'ingresso e slippage sono peggiori di quelli del trader; i memecoin sono molto volatili; la classifica mostra il passato, non garantisce il futuro. **Nessun guadagno è garantito.**
+
 ## 10. Limiti e rischi (onesti)
 
 - **Nessun profitto garantito.** Le strategie con indicatori tecnici perdono spesso, soprattutto nei mercati laterali. Commissioni e slippage pesano sulle operazioni piccole. In simulazione le prime operazioni di prova sono state sia in guadagno sia in perdita.

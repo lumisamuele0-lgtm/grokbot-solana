@@ -1,7 +1,9 @@
 /* GrokBot · Sala operativa (12 analisti → 2 trader) — interfaccia (mobile first, iPhone). Tutti i dati arrivano dal motore via SSE. */
 (function () {
   'use strict';
-  const $ = (s, r = document) => r.querySelector(s);
+  // pannelli della vecchia sala operativa tolti dall'HTML (copytrading): i vecchi riferimenti per id ricevono un elemento staccato invece di null
+  const GONE = new Set(['anGrid','brainSum','brainT','console','execs','feed','feedHome','feedN','homeExecs','know','mCard','mCoins','mCorr','mInsight','mT','mentorDiary','news','newsT','paceBox','progBtn','progress','research','riskForm','riskStrip','sA']);
+  const $ = (s, r = document) => r.querySelector(s) || (r === document && /^#[\w-]+$/.test(s) && GONE.has(s.slice(1)) ? document.createElement('div') : null);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const EUR = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -361,15 +363,18 @@
 
 
   // ---------- SALA OPERATIVA: schede, trader, analisti, segnali
-  const TABS = { home: '#vHome', trader: '#vTrader', anal: '#vAnal', pos: '#vPos', wallet: '#vWallet', set: '#vSet' };
+  const TABS = { home: '#vHome', board: '#vBoard', pos: '#vPos', wallet: '#vWallet', set: '#vSet' };
+  let boardFilter = 'ok';
   function setTab(t) {
+    if (t === 'trader' || t === 'anal') t = 'board';
     if (!TABS[t]) t = 'home'; tab = t;
-    for (const [k, sel] of Object.entries(TABS)) $(sel).classList.toggle('hidden', k !== t);
+    for (const [k, sel] of Object.entries(TABS)) { const el = $(sel); if (el) el.classList.toggle('hidden', k !== t); }
     $$('#nav [data-tab]').forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
     window.scrollTo(0, 0);
     try { sessionStorage.setItem('sb_tab', t); } catch {}
-    if (t !== 'set' && repShown) { repShown = null; const rk = $('#repKey'); if (rk) rk.innerHTML = ''; }
-    if (t === 'set' && S) { renderRiskForm(S, true); renderPace(S); renderRepKey(); }
+    if (t !== 'set' && typeof repShown !== 'undefined' && repShown) { repShown = null; const rk = $('#repKey'); if (rk) rk.innerHTML = ''; }
+    if (t === 'set' && S) { renderCopyRules(S); renderRepKey(); }
+    if (t === 'board' && S) renderBoard(S);
   }
   $('#nav').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
   document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g) setTab(g.dataset.go); });
@@ -382,7 +387,7 @@
   const pct0 = (x) => (x == null ? '—' : nf(x, 0) + '%');
   const setH = (el, h) => { if (el && el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } };
   const sideTag = (side, lev) => `<span class="side ${side === 'SHORT' ? 'short' : 'long'}">${side === 'SHORT' ? '▼ SHORT' : '▲ LONG'}${lev ? ' ' + lev + 'x' : ''}</span>`;
-  const xTag = (id) => { const x = execOf(id); return x ? `<span class="who" style="--h:${x.hue}">${esc(x.name)}</span>` : ''; };
+  const xTag = (id, p) => { if (p && p.copy) return `<span class="who">${esc(p.copy.username || (p.copy.wallet||'').slice(0,4)+'…')}</span>`; const x = execOf(id); return x ? `<span class="who" style="--h:${x.hue}">${esc(x.name)}</span>` : (id === 'copy' ? '<span class="who">copia</span>' : ''); };
   function execStatus(x) {
     if (x.paused) return { t: 'in pausa', c: 'mu' };
     if (x.resting) return { t: `ricalibrazione fino alle ${hhmm(x.resting)}`, c: 'amber' };
@@ -421,9 +426,9 @@
     const span = hi - lo; const k = span !== 0 && p.price ? Math.max(0, Math.min(1, (p.price - lo) / span)) : 0.5;
     const sgnP = (x) => (x >= 0 ? '+' : '−') + nf(Math.abs(x), 1) + '%';
     const cur = pp ? '$' : '';
-    if (mini) return `<div class="hp" data-pid="${esc(p.id)}"><span class="hp-s"><b>$${esc(p.symbol)}</b> ${sideTag(p.side, p.lev || 1)} ${xTag(p.bot)}</span><span class="hp-v ${pnlCls(p.pnl)}">${p.pnl >= 0 ? '+' : ''}${nf(p.pnl, d)}<small>${nf(p.pnlPct, 2)}%</small></span></div>`;
+    if (mini) return `<div class="hp" data-pid="${esc(p.id)}"><span class="hp-s"><b>$${esc(p.symbol)}</b> ${sideTag(p.side, p.lev || 1)} ${xTag(p.bot, p)}</span><span class="hp-v ${pnlCls(p.pnl)}">${p.pnl >= 0 ? '+' : ''}${nf(p.pnl, d)}<small>${nf(p.pnlPct, 2)}%</small></span></div>`;
     return `<div data-pid="${esc(p.id)}" class="pcard${sh ? ' isShort' : ''}${pp && (p.lev || 1) >= 5 ? ' hiLev' : ''}">
-      <div><div class="sym">$${esc(p.symbol)} ${sideTag(p.side, p.lev || 1)} ${xTag(p.bot)}</div>
+      <div><div class="sym">$${esc(p.symbol)} ${sideTag(p.side, p.lev || 1)} ${xTag(p.bot, p)}</div>
         <div class="sub2">${pp ? `margine ${nf(p.costBase, d)} ${s.base} · esposizione $${nf(p.sizeUsd, 2)}` : `investiti ${nf(p.costBase, d)} ${s.base}`} · ${hhmm(p.openedAt)}${p.consensus != null ? ` · consenso ${nf(p.consensus * 100, 0)}%` : ''}${p.sigOpen ? ` · <a href="https://solscan.io/tx/${esc(p.sigOpen)}" target="_blank" rel="noopener">tx</a>` : ''}</div></div>
       <div class="pnl ${p.pnl >= 0 ? 'mint' : 'red'}">${p.pnl >= 0 ? '+' : ''}${nf(p.pnl, d)}<div class="sub2">${nf(p.pnlPct, 2)}%</div></div>
       <div class="pg" style="grid-column:1/3"><span><small>Ingresso</small><b>${cur}${px(p.entryPrice)}</b></span><span><small>Attuale</small><b>${cur}${px(p.price)}</b></span><span><small>Stop</small><b class="red">${cur}${px(lo)}</b></span><span><small>Target</small><b class="mint">${cur}${px(hi)}</b></span></div>
@@ -531,7 +536,7 @@
     try { await api('/api/config', patch); riskDirty = false; toast('✅ Rischio aggiornato'); S = await api('/api/state'); render(S); renderRiskForm(S, true); }
     catch (er) { $('#riskErr').textContent = er.message; btn.disabled = false; }
   });
-  $('#homeExecs').addEventListener('click', (e) => { if (e.target.closest('[data-exec]')) setTab('trader'); });
+  ($('#homeExecs')||{addEventListener(){}}).addEventListener('click', (e) => { if (e.target.closest('[data-exec]')) setTab('trader'); });
   $('#execs').addEventListener('click', async (e) => {
     const t = e.target.closest('[data-xpause]'); if (!t) return;
     const x = execOf(t.dataset.xpause); if (!x) return; const paused = !x.paused; t.disabled = true;
@@ -542,7 +547,7 @@
   $('#know').addEventListener('click', () => agentSheet('MENTORE'));
   $('#research').addEventListener('click', () => agentSheet('MENTORE'));
   $('#mentorDiary').addEventListener('click', () => agentSheet('MENTORE'));
-  $('#mCard').addEventListener('click', () => setTab('anal'));
+  ($('#mCard')||{addEventListener(){}}).addEventListener('click', () => setTab('anal'));
   // ---------- Ritmo (Prudente / Normale / Aggressivo)
   const PACES = [
     ['prudente', 'Prudente', 'Giro ogni 15 s · max 3 ingressi per giro (2 per trader) · soglie Alpha 26%/3, Omega 34%/3 · pausa 10 min sulla stessa cripto'],
@@ -566,7 +571,7 @@
   async function renderRepKey() {
     const box = $('#repKey'); if (!box) return; let st = { active: false };
     try { st = await api('/api/report-key'); } catch { return; }
-    box.innerHTML = `<p class="note">Una chiave che permette <b>solo di leggere</b> un resoconto (capitale, guadagni, operazioni di oggi, posizioni aperte, cervelli, perché non entra). Non può comprare, vendere, prelevare né cambiare nulla, e non vede wallet né chiavi.</p>
+    box.innerHTML = `<p class="note">Una chiave che permette <b>solo di leggere</b> un resoconto (capitale, guadagni, operazioni di oggi, posizioni aperte, copytrading e trader seguiti, stato). Non può comprare, vendere, prelevare né cambiare nulla, e non vede wallet né chiavi.</p>
       ${repShown ? `<div class="card"><span class="lbl">La tua chiave (mostrata UNA sola volta)</span><code class="tok" id="repTok">${esc(repShown)}</code><div class="btns"><button class="btn pri" id="repCopy" type="button">Copia chiave</button></div><p class="note amber">Copiala ora: dopo aver chiuso questa pagina non si potrà più rivedere (sul server resta solo un'impronta cifrata).</p></div>` : ''}
       <div class="kv"><span>Stato</span><b class="${st.active ? 'mint' : ''}">${st.active ? 'attiva' : 'nessuna chiave'}</b></div>
       ${st.active ? `<div class="kv"><span>Creata</span><b>${when(st.created)}</b></div><div class="kv"><span>Ultimo uso</span><b>${when(st.lastUsed)}</b></div>` : ''}
@@ -733,10 +738,120 @@
   $('#progress').addEventListener('click', progressSheet);
 
   // pannello «Perché non entra»: il blocco principale spiegato in italiano + i migliori candidati dell'ultimo giro
+
+  function copyOf(s) { return (s && s.copy) || { board: [], followed: [], dash: {}, why: null, sources: {}, rules: {} }; }
+  function wrTxt(v) { return v == null ? 'n/d' : nf(v, 0) + '%'; }
+  function pnlSolTxt(v) { if (v == null) return 'n/d'; const a = Math.abs(v); const s = (v >= 0 ? '+' : '−') + nf(a, a >= 10 ? 2 : 3); return s + ' SOL'; }
+
+  function renderDash(s) {
+    const c = copyOf(s); const d = c.dash || {};
+    const fmt = baseFmt(s);
+    tween('bal', $('#bal'), s.equity, fmt);
+    if ($('#eqEur')) $('#eqEur').textContent = (s.mode === 'REAL' ? 'Capitale reale · ' : 'Saldo simulato · ') + (eurNote(s) || s.base);
+    const day = (s.pnlBox && s.pnlBox.day) != null ? s.pnlBox.day : d.pnlToday;
+    const tot = (s.pnlBox && s.pnlBox.total) != null ? s.pnlBox.total : (s.pnl);
+    const pct = s.startEquity > 0 ? (tot / s.startEquity) * 100 : 0;
+    if ($('#eqDay')) { $('#eqDay').textContent = (day >= 0 ? '+' : '−') + fmt(Math.abs(day || 0)); $('#eqDay').className = 'sc-v ' + (day >= 0 ? 'mint' : 'red'); }
+    $('#cToday') && $('#cToday').classList.toggle('up', day >= 0); $('#cToday') && $('#cToday').classList.toggle('down', day < 0);
+    if ($('#eqTot')) { $('#eqTot').textContent = (tot >= 0 ? '+' : '−') + fmt(Math.abs(tot || 0)); $('#eqTot').className = 'sc-v ' + (tot >= 0 ? 'mint' : 'red'); }
+    if ($('#eqTotSub')) {
+      const sol = s.base === 'SOL' ? '' : (s.solUsd && tot ? ' · ≈ ' + nf(tot / s.solUsd, 3) + ' SOL' : '');
+      $('#eqTotSub').textContent = `${pct >= 0 ? '+' : '−'}${nf(Math.abs(pct), 2)}% dal capitale iniziale${sol}`;
+    }
+    $('#cTot') && $('#cTot').classList.toggle('up', tot >= 0); $('#cTot') && $('#cTot').classList.toggle('down', tot < 0);
+    if ($('#eqWr')) $('#eqWr').textContent = s.winRate == null ? '—' : nf(s.winRate, 0) + '%';
+    if ($('#eqWrSub')) $('#eqWrSub').textContent = s.winRate == null ? 'nessuna copia chiusa' : `${s.wins} vinte / ${s.losses} perse`;
+    if ($('#eqOpen')) $('#eqOpen').textContent = String((s.positions || []).length);
+    if ($('#eqFol')) $('#eqFol').textContent = String((c.followed || []).length);
+    const fol = $('#homeFollowed');
+    if (fol) {
+      const rows = (c.followed || []);
+      fol.innerHTML = rows.length ? rows.map((f) => {
+        const st = f.stats || {}; const pnl = st.pnl || 0;
+        return `<div class="glass fmini"><div><b>${esc(f.username || f.short)}</b><div class="sub mono">${esc(f.short)} · ${st.copied || 0} copie</div></div><b class="${pnl >= 0 ? 'mint' : 'red'}">${(pnl>=0?'+':'')}${fmt(pnl)}</b></div>`;
+      }).join('') : '<div class="empty">Nessun trader seguito. Apri la Classifica e premi «Segui» su chi supera i filtri.</div>';
+    }
+    const hh = $('#homeHist');
+    if (hh) {
+      const tr = (s.trades || []).slice(0, 8);
+      hh.innerHTML = tr.length ? `<table class="h">${tr.map((x) => {
+        const who = x.copy && (x.copy.username || (x.copy.wallet || '').slice(0, 4));
+        return `<tr><td>${esc(x.symbol || '—')}</td><td class="r ${ (x.pnl||0)>=0?'mint':'red'}">${x.pnl == null ? 'aperta' : ((x.pnl>=0?'+':'')+fmt(x.pnl))}</td><td class="r mu">${esc(who || '—')}</td></tr>`;
+      }).join('')}</table>` : '<div class="empty">Ancora nessuna copia. Quando un trader che segui compra, e il token passa i filtri, compare qui.</div>';
+    }
+  }
+
+  function renderBoard(s) {
+    const c = copyOf(s); const box = $('#boardList'); if (!box) return;
+    const src = c.sources || {};
+    const pump = src.pumpfun || {};
+    const when = c.boardAt ? new Date(c.boardAt).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : 'mai';
+    if ($('#boardMeta')) $('#boardMeta').textContent = c.boardErr
+      ? ('Classifica non disponibile: ' + c.boardErr)
+      : `${(c.board||[]).length} trader in comune tra settimana e mese · ${ (c.board||[]).filter((t)=>t.eligible).length} superano i filtri · aggiornata alle ${when}`;
+    let rows = c.board || [];
+    if (boardFilter === 'ok') rows = rows.filter((t) => t.eligible);
+    if (boardFilter === 'mine') rows = rows.filter((t) => t.followed);
+    box.innerHTML = rows.length ? rows.map((t) => {
+      const wr = wrTxt(t.winRate);
+      return `<article class="glass tcard" data-w="${esc(t.wallet)}">
+        <div class="tc-top">
+          <div class="av">${esc((t.username || t.short || '?').slice(0, 2).toUpperCase())}</div>
+          <div class="sp"><div class="nm">${esc(t.username || t.short)}</div><div class="sub mono">${esc(t.short)}${t.verified ? ' · verificato' : ''}</div><div class="src">${esc(t.source || 'Pump.fun')} · mese + settimana</div></div>
+          <button class="follow ${t.followed ? 'off' : ''}" type="button" data-follow="${esc(t.wallet)}" data-on="${t.followed ? '1' : '0'}">${t.followed ? 'Seguito' : 'Segui'}</button>
+        </div>
+        <div class="tc-g">
+          <div><span>PnL mese</span><b class="${(t.pnlSol||0)>=0?'mint':'red'}">${pnlSolTxt(t.pnlSol)}</b></div>
+          <div><span>Rendimento</span><b>${t.pnlPct == null ? 'n/d' : nf(t.pnlPct, 0) + '%'}</b></div>
+          <div><span>Win rate</span><b>${wr}</b></div>
+          <div><span>Posizioni</span><b>${t.positions == null ? 'n/d' : t.positions}</b></div>
+          <div><span>Settimana</span><b>${t.weeklyPositions == null ? 'n/d' : t.weeklyPositions}</b></div>
+          <div><span>Nostre copie</span><b>${t.our && t.our.copied ? t.our.copied : '0'}</b></div>
+        </div>
+        ${t.why && !t.followed ? `<div class="why">${esc(t.why)}</div>` : ''}
+      </article>`;
+    }).join('') : '<div class="empty">Nessun trader da mostrare in questo filtro. Premi Aggiorna oppure allarga le soglie in Impostazioni.</div>';
+  }
+
+  const RULE_HELP = [
+    { k: 'minDays', label: 'Giorni minimi di coerenza', help: 'Un trader entra in classifica solo se è sia nella top mensile sia in quella settimanale di Pump.fun: è il modo onesto di chiedere risultati su almeno 14 giorni, perché Pump.fun non pubblica la serie giorno per giorno.' },
+    { k: 'minTrades', label: 'Posizioni minime nel mese', help: 'Pump.fun pubblica il numero di posizioni, non il conteggio esatto dei fill. Sotto questa soglia il risultato può essere fortuna su poche operazioni.' },
+    { k: 'minPnlSol', label: 'PnL realizzato minimo (SOL / mese)', help: 'Utile realizzato nel mese, non il valore di posizioni ancora aperte.' },
+    { k: 'minPnlPct', label: 'Rendimento minimo nel mese (%)', help: 'PnL rispetto a quanto ha speso in acquisti, come pubblicato da Pump.fun.' },
+    { k: 'minWinRate', label: 'Win rate minimo (%)', help: 'Applicato solo se abbiamo un win rate calcolato da noi. Pump.fun non lo pubblica: se vedi «n/d», questa soglia non scarta nessuno e non inventiamo il numero.' },
+    { k: 'maxTradesPerDay', label: 'Max posizioni al giorno', help: 'Oltre questa media mensile il portafoglio è troppo frequente: spesso è un bot.' },
+    { k: 'sniperMinAgeMin', label: 'Età minima del token (minuti)', help: 'Se «escludi gli sniper» è acceso, non copiamo token nati da meno di questi minuti (acquisti nei primi blocchi).' },
+    { k: 'minLiqUsd', label: 'Liquidità minima del token ($)', help: 'Sotto questa soglia (predefinito 20.000 $) il token non viene copiato, anche se il trader lo compra.' },
+    { k: 'copyPct', label: 'Dimensione di ogni copia (% del capitale)', help: 'Quanto del saldo usiamo per ogni operazione copiata. Valore piccolo di default; puoi alzarlo, con tetto al 20%.' },
+    { k: 'maxOpen', label: 'Posizioni aperte massime', help: 'Quante copie possono stare aperte insieme.' },
+    { k: 'slippageBps', label: 'Slippage massimo (punti base)', help: '100 = 1%. Se la quota Jupiter supera questo scostamento, la copia non parte.' },
+    { k: 'tpPct', label: 'Take profit (%)', help: 'Chiudiamo in utile a questo movimento, anche se il trader è ancora dentro.' },
+    { k: 'slPct', label: 'Stop loss (%)', help: 'Chiudiamo in perdita a questo movimento, per limitare il danno di una copia sbagliata.' },
+    { k: 'maxExposurePerTraderPct', label: 'Esposizione massima per trader (%)', help: 'Quanto del capitale può essere impegnato sulle copie di un singolo trader.' },
+    { k: 'dropDrawdownPct', label: 'Togli il trader dopo un drawdown (%)', help: 'Se le nostre copie di quel trader perdono più di questa percentuale del capitale, smettiamo di seguirlo in automatico.' },
+    { k: 'cooldownMin', label: 'Pausa dopo una chiusura (minuti)', help: 'Dopo che una copia si chiude, aspettiamo prima di ricomprare lo stesso token dallo stesso trader.' },
+    { k: 'maxFollowed', label: 'Trader seguiti al massimo', help: 'Un numero basso aiuta a non inseguire troppi portafogli insieme.' },
+    { k: 'pollSec', label: 'Controllo nuovi swap (secondi)', help: 'Ogni quanti secondi chiediamo al RPC Solana se un trader seguito ha fatto un nuovo swap.' },
+    { k: 'dailyLossPct', label: 'Limite perdita giornaliera (%)', help: 'Oltre questa perdita (sul capitale di oggi) nessuna nuova copia fino a mezzanotte. Le posizioni aperte restano protette.' },
+    { k: 'maxLossPct', label: 'Kill switch: perdita totale (%)', help: 'Oltre questa perdita dal capitale iniziale il bot vende tutto e si ferma, finché non lo riarmi tu.' },
+  ];
+
+  function renderCopyRules(s) {
+    const box = $('#copyRules'); if (!box || !s || !s.cfg) return;
+    const c = s.cfg;
+    const bools = [
+      { k: 'excludeSnipers', label: 'Escludi gli sniper', help: 'Non copiamo token appena lanciati (primi minuti). Riduce i bundle e gli acquisti nei primi blocchi.' },
+      { k: 'exitWhenLeaderExits', label: 'Esci quando il trader vende', help: 'Se il trader che stiamo copiando vende lo stesso token, chiudiamo anche noi.' },
+    ];
+    const bh = bools.map((r) => `<div class="copy-rule"><div class="cr-h"><span>${r.label}</span><button type="button" class="sw ${c[r.k] ? 'on' : ''}" data-cfgb="${r.k}" aria-pressed="${c[r.k]?'true':'false'}"></button></div><div class="cr-x">${r.help}</div></div>`).join('');
+    const nh = RULE_HELP.map((r) => `<label class="copy-rule"><div class="cr-h"><span>${r.label}</span></div><div class="cr-x">${r.help}</div><input class="in" data-cfg="${r.k}" type="number" inputmode="decimal" step="any" value="${c[r.k] != null ? c[r.k] : ''}"></label>`).join('');
+    box.innerHTML = bh + nh;
+  }
+
   function renderWhy(s) {
     const w = s.why; const box = $('#whyBox'); if (!box) return;
     if (!w) { box.classList.add('hidden'); return; } box.classList.remove('hidden');
-    box.dataset.level = w.level; $('#whyT').textContent = w.level === 'ok' ? 'Stato: operativo' : 'Perché non entra';
+    box.dataset.level = w.level; $('#whyT').textContent = w.level === 'ok' ? 'Stato: al lavoro' : 'Stato del copytrading';
     $('#whyX').textContent = w.text;
     const sc = w.scan || null; $('#whyAt').textContent = sc ? 'giro delle ' + hhmm(sc.t) : '';
     $('#whyB').innerHTML = sc && sc.best && sc.best.length ? sc.best.slice(0, 3).map((x) => `<div class="why-r"><span>${esc(x.name)} · ${esc(x.symbol)} ${x.side === 'SHORT' ? '▼' : '▲'}</span><div class="cbar"><i style="width:${Math.max(0, Math.min(100, x.score * 100))}%"></i><b style="left:${Math.min(100, x.thr * 100)}%"></b></div><span class="mu small">${nf(Math.max(0, x.score) * 100, 0)}% / ${nf(x.thr * 100, 0)}% · ${x.yes}/${x.need} analisti</span></div>`).join('') : '';
@@ -750,46 +865,27 @@
     document.body.classList.toggle('is-real', real);
     $('#demoPill').classList.toggle('hidden', !(s.host && s.host.demo));
     const lv = $('#live'); lv.classList.toggle('off', !s.live); lv.lastChild.textContent = s.live ? 'LIVE' : 'IN ATTESA';
-    // capitale, PnL e ROI in alto nella Home
-    $('#eqLbl').textContent = real ? 'Capitale reale' : 'Capitale simulato';
-    const em = $('#eqMode'); em.textContent = real ? 'REALE' : 'SIM'; em.className = 'badge-m ' + (real ? 'real' : 'sim');
-    $('#eqRoi').textContent = 'ROI ' + nf(s.roi, 2) + 'x'; $('#eqRoi').classList.toggle('neg', s.roi < 1);
-    const pctAll = s.startEquity > 0 ? (s.pnl / s.startEquity) * 100 : 0;
-    // capitale nella valuta del bot (USDC = $, SOL = ◎): senza posizioni aperte resta fermo; il valore in € è solo indicativo (cambio del giorno)
-    tween('bal', $('#bal'), s.equity, baseFmt(s)); $('#eqEur').textContent = eurNote(s);
-    tween('pl', $('#pl'), s.pnl, (v) => `${v >= 0 ? '+' : '−'}${baseFmt(s)(Math.abs(v))} · ${pctAll >= 0 ? '+' : '−'}${nf(Math.abs(pctAll), 2)}%`);
-    $('#pl').className = pnlCls(s.pnl);
-    { const { pb, fmt } = pnlConv(s); const cl = (id, v) => { const el = $(id); el.textContent = fmt(v || 0); el.className = pnlCls(v); }; cl('#eqDay', pb.day); cl('#eqTot', pb.total);
-      $('#eqWr').textContent = s.winRate == null ? '—' : `${nf(s.winRate, 0)}% (${s.wins}/${s.wins + s.losses})`; }
+    renderDash(s);
+    renderBoard(s);
     $('#heroMeta').textContent = `${nf(s.equity, s.base === 'SOL' ? 4 : 2)} ${s.base} · vincenti ${s.winRate == null ? '—' : nf(s.winRate, 0) + '%'} (${s.wins}/${s.wins + s.losses}) · commissioni ${nf(s.fees, s.base === 'SOL' ? 5 : 3)} ${s.base} · ROI ${nf(s.roi, 2)}x`;
     const kb = $('#killBox'); kb.classList.toggle('hidden', !s.killed);
-    if (s.killed) kb.innerHTML = `<b>Kill switch attivo.</b> ${esc(s.killReason || '')} · Il bot ha venduto tutto e si è fermato. Per ripartire: Impostazioni → Leva, uscite… → Riarma.`;
+    if (s.killed) kb.innerHTML = `<b>Kill switch attivo.</b> ${esc(s.killReason || '')} · Il bot ha venduto tutto e si è fermato. Per ripartire: Impostazioni → Riarma.`;
     const g = s.desk || { execs: [], analysts: [], corrections: [] };
     const eb = $('#entryBlock'); const blockTxt = s.entryBlock ? '⏸ ' + (g.realWaiting || s.entryBlock) + ' Le posizioni già aperte restano gestite.' : g.realNote ? 'ℹ️ ' + g.realNote : '';
     eb.classList.toggle('hidden', !blockTxt); eb.textContent = blockTxt;
-    tween('sA', $('#sA'), s.counters.analyzed, (v) => Math.round(v).toLocaleString('it-IT'));
-    tween('sR', $('#sR'), s.counters.rejected, (v) => Math.round(v).toLocaleString('it-IT'));
-    tween('sO', $('#sO'), s.counters.approved, (v) => Math.round(v).toLocaleString('it-IT'));
+    if ($('#sA')) tween('sA', $('#sA'), s.counters.analyzed, (v) => Math.round(v).toLocaleString('it-IT'));
     renderPnl(s);
-    renderKnowledge(s); renderResearch(s); renderMentor(s);
-    renderRisk(s); renderHomeExecs(s); renderExecs(s); renderAnalysts(s); renderFeed(s); renderMentorBox(s); renderRiskForm(s); renderPace(s);
-    if (firstRender) { $('#console').innerHTML = s.log.map(logLine).join(''); lastLogT = s.log.length ? s.log[s.log.length - 1].t : 0; $('#console').scrollTop = 1e9; firstRender = false; }
+    if (tab === 'set') renderCopyRules(s);
     $('#secSpot').textContent = s.cfg.realSpot ? 'ACCESO (swap veri)' : 'spento'; $('#secSpot').className = s.cfg.realSpot ? 'red' : 'mint';
     renderWallet(s);
     renderWhy(s);
-    try { renderBrain(s); } catch { /* sezione cervello non critica */ }
-    const ob = $('#otherBook'); ob.classList.toggle('hidden', !s.otherBook);
-    if (s.otherBook) ob.textContent = `⚠️ ${s.otherBook.open} ${s.otherBook.open === 1 ? 'posizione aperta' : 'posizioni aperte'} nel conto ${s.otherBook.mode === 'REAL' ? 'REALE' : 'SIMULAZIONE'} (${s.otherBook.symbols.map((x) => '$' + x).join(', ')}): non sono nel capitale mostrato qui. Passa a quella modalità per vederle.`;
-    const pb = $('#posBadge'); pb.classList.toggle('hidden', !s.positions.length); pb.textContent = s.positions.length;
-    // regole
-    const rules = Object.entries(s.counters.rules).sort((a, b) => b[1] - a[1]).slice(0, 10);
-    const max = rules.length ? rules[0][1] : 1;
-    const rh = rules.map(([k, v]) => `<div class="rule"><div class="rl"><span>${esc(k)}</span><b>${v}</b></div><div class="rb"><i style="width:${(v / max) * 100}%"></i></div></div>`).join('') || '<div class="empty">ancora nessuno scarto</div>';
-    if ($('#rules').dataset.h !== rh) { const old = $('#rules').innerHTML; $('#rules').dataset.h = rh; $('#rules').innerHTML = rh.replace(/width:[\d.]+%/g, (m) => (old ? m : 'width:0%')); if (!old) requestAnimationFrame(() => { $('#rules').innerHTML = rh; }); }
+    const ob = $('#otherBook'); if (ob) { ob.classList.toggle('hidden', !s.otherBook);
+      if (s.otherBook) ob.textContent = `⚠️ ${s.otherBook.open} ${s.otherBook.open === 1 ? 'posizione aperta' : 'posizioni aperte'} nel conto ${s.otherBook.mode === 'REAL' ? 'REALE' : 'SIMULAZIONE'} (${s.otherBook.symbols.map((x) => '$' + x).join(', ')}): non sono nel capitale mostrato qui. Passa a quella modalità per vederle.`; }
+    const pb = $('#posBadge'); if (pb) { pb.classList.toggle('hidden', !s.positions.length); pb.textContent = s.positions.length; }
     // posizioni
     const d = s.base === 'SOL' ? 4 : 2;
     $('#posN').textContent = `${s.positions.length} / ${s.cfg.maxOpen}`; $('#homePosN').textContent = `${s.positions.length}/${s.cfg.maxOpen}`;
-    $('#pos').innerHTML = s.positions.map((p) => posCard(p, s, false)).join('') || '<div class="empty">Nessuna posizione aperta: i trader entrano solo quando il consenso degli analisti supera la soglia e tutte le regole di rischio sono rispettate.</div>';
+    $('#pos').innerHTML = s.positions.map((p) => posCard(p, s, false)).join('') || '<div class="empty">Nessuna posizione aperta: le copie partono quando un trader seguito compra un token che passa i filtri.</div>';
     setH($('#homePos'), s.positions.slice(0, 5).map((p) => posCard(p, s, true)).join('') + (s.positions.length > 5 ? `<button class="lnk more" data-go="pos" type="button">+${s.positions.length - 5} altre ›</button>` : '') || '<div class="empty glass">Nessuna posizione aperta.</div>');
     $('#histN').textContent = s.trades.length ? `${s.trades.length} chiuse` : '';
     $('#hist').innerHTML = s.trades.length ? `<table class="h">${s.trades.slice(0, 25).map((t) => `<tr><td>${hhmm(t.closedAt)}</td><td><b>$${esc(t.symbol)}</b> <span class="side ${t.side === 'SHORT' ? 'short' : 'long'}">${t.side === 'SHORT' ? '▼ S' : '▲ L'}${t.lev > 1 ? ' ' + t.lev + 'x' : ''}</span><div class="mu" style="font-size:11px">${esc(t.reason)}</div></td><td class="r ${t.pnl >= 0 ? 'mint' : 'red'}">${t.pnl >= 0 ? '+' : ''}${nf(t.pnl, d)}<div style="font-size:11px">${nf(t.pnlPct, 2)}%</div></td><td class="r">${t.sigClose ? `<a href="https://solscan.io/tx/${t.sigClose}" target="_blank" rel="noopener">tx</a>` : '<span class="mu">sim</span>'}</td></tr>`).join('')}</table>` : '<div class="empty">Ancora nessuna operazione chiusa.</div>';
@@ -885,7 +981,7 @@
         b.disabled = true;
         try {
           if (S.trading) { await api('/api/trading', { on: false }); toast('⏸ Bot in pausa: le posizioni aperte restano protette da stop e target'); }
-          else { await api('/api/trading', { on: true }); toast('🚀 Sala operativa al lavoro: 12 analisti, Alpha e Omega'); }
+          else { await api('/api/trading', { on: true }); toast('🚀 Copytrading avviato: copio i trader che segui'); }
         } finally { b.disabled = false; }
       }
       if (a === 'rearm') { await api('/api/rearm', {}); toast('Bot riarmato: ora premi Avvia'); }
@@ -1089,4 +1185,39 @@
 
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
   boot();
+
+  document.addEventListener('click', async (e) => {
+    const f = e.target.closest('[data-follow]');
+    if (f && S) {
+      const w = f.dataset.follow; const on = f.dataset.on === '1';
+      f.disabled = true;
+      try {
+        if (on) { await api('/api/copy/unfollow', { wallet: w }); toast('Non lo segui più'); }
+        else { await api('/api/copy/follow', { wallet: w }); toast('Trader seguito: copierò i suoi acquisti che passano i filtri'); }
+      } catch (er) { toast(er.message, 4500); }
+      finally { f.disabled = false; }
+      return;
+    }
+    const ch = e.target.closest('#boardChips [data-bf]');
+    if (ch) { boardFilter = ch.dataset.bf; $$('#boardChips [data-bf]').forEach((b) => b.classList.toggle('on', b === ch)); if (S) renderBoard(S); }
+    const sw = e.target.closest('[data-cfgb]');
+    if (sw && S) {
+      const k = sw.dataset.cfgb; const v = !S.cfg[k];
+      try { await api('/api/config', { [k]: v }); toast(v ? 'Attivato' : 'Disattivato'); } catch (er) { toast(er.message, 4000); }
+    }
+  });
+  const br = document.getElementById('boardRef');
+  if (br) br.addEventListener('click', async () => {
+    br.disabled = true; br.textContent = 'Aggiorno…';
+    try { await api('/api/copy/refresh', {}); toast('Classifica aggiornata'); } catch (er) { toast(er.message, 4000); }
+    finally { br.disabled = false; br.textContent = 'Aggiorna'; }
+  });
+  document.addEventListener('change', async (e) => {
+    const inp = e.target.closest('#copyRules [data-cfg]');
+    if (!inp || !S) return;
+    const k = inp.dataset.cfg; const n = Number(inp.value);
+    if (!Number.isFinite(n)) { toast('Valore non valido'); return; }
+    try { await api('/api/config', { [k]: n }); toast('Regola salvata'); } catch (er) { toast(er.message, 4000); }
+  });
+
 })();

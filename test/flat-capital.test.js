@@ -47,5 +47,5 @@ test('SOL tenuti a parte (riserva/wallet) separati dal capitale; posizioni dell\
 test('interfaccia: il capitale in alto è nella valuta del bot (non in € che oscilla col cambio)', () => {
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   assert.ok(!/tween\('bal', \$\('#bal'\), s\.equityEur/.test(js) && !/tween\('wBal', \$\('#wBal'\), s\.equityEur/.test(js));
-  assert.ok(js.includes("tween('bal', $('#bal'), s.equity, baseFmt(s))") && js.includes('otherBook') && js.includes('fuori dal capitale'));
+  assert.ok(/tween\('bal', \$\('#bal'\), s\.equity,/.test(js) && js.includes('otherBook') && js.includes('fuori dal capitale'));
 });
