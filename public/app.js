@@ -258,10 +258,10 @@
         const W = r.width, H = r.height, pad = 4; const Y = (v) => H - pad - ((v - mn) / (mx - mn)) * (H - pad * 2);
         x.strokeStyle = '#ffffff22'; x.setLineDash([2, 3]); x.beginPath(); x.moveTo(0, Y(0)); x.lineTo(W, Y(0)); x.stroke(); x.setLineDash([]);
         const P = pts.map((v, i) => [pad + (i / (pts.length - 1)) * (W - pad * 2), Y(v)]);
-        const lastV = pts[pts.length - 1]; const col = lastV >= 0 ? '#00FF88' : '#ff5a6a';
+        const lastV = pts[pts.length - 1]; const col = lastV >= 0 ? '#14F195' : '#FF6B81';
         x.beginPath(); P.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b)));
         x.strokeStyle = col; x.lineWidth = 1.6; x.lineJoin = 'round'; x.stroke();
-        x.lineTo(P[P.length - 1][0], Y(0)); x.lineTo(P[0][0], Y(0)); x.closePath(); x.fillStyle = lastV >= 0 ? '#00FF8822' : '#ff5a6a22'; x.fill();
+        x.lineTo(P[P.length - 1][0], Y(0)); x.lineTo(P[0][0], Y(0)); x.closePath(); x.fillStyle = lastV >= 0 ? '#14F19522' : '#FF6B8122'; x.fill();
         const [lx, ly] = P[P.length - 1]; const pulse = 2.4 + Math.sin(performance.now() / 260) * 1;
         x.fillStyle = col; x.shadowColor = col; x.shadowBlur = 10; x.beginPath(); x.arc(lx, ly, pulse, 0, 6.28); x.fill(); x.shadowBlur = 0;
       }
@@ -824,7 +824,7 @@
       return `<article class="glass tcard${t.suggested ? ' sug' : ''}" data-w="${esc(t.wallet)}">
         <div class="tc-top">
           <div class="av">${esc((t.username || t.short || '?').slice(0, 2).toUpperCase())}</div>
-          <div class="sp"><div class="nm">${esc(t.username || t.short)}</div><div class="sub mono">${esc(t.short)}${t.verified ? ' · verificato' : ''}</div><div class="src">${t.suggested ? '<i class="pill-sug">★ Consigliato</i> ' : ''}${esc(t.source || 'Pump.fun')} · mese + settimana</div></div>
+          <div class="sp"><div class="nm">${esc(t.username || t.short)}</div><div class="sub mono">${esc(t.short)}${t.verified ? ' · verificato' : ''}</div><div class="src">${t.suggested ? '<i class="pill-sug">★ Consigliato</i> ' : ''}<i class="srcb ${/phantom/i.test(t.source || '') ? 'ph' : 'pf'}">${esc(t.source || 'Pump.fun')}</i> · mese + settimana</div></div>
           <div class="score ${scCls}" title="Punteggio calcolato 0–100"><b>${sc == null ? '–' : sc}</b><span>score</span></div>
           <button class="follow ${t.followed ? 'off' : ''}" type="button" data-follow="${esc(t.wallet)}" data-on="${t.followed ? '1' : '0'}">${t.followed ? 'Seguito' : 'Segui'}</button>
         </div>
@@ -936,13 +936,14 @@
     $('#wallet').innerHTML = `
       <div class="kv"><span>Wallet del bot</span><span class="addr">${s.wallet.exists ? `<a href="https://solscan.io/account/${s.wallet.publicKey}" target="_blank" rel="noopener">${short(s.wallet.publicKey)}</a> ${s.wallet.unlocked ? '🔓' : '🔒'}` : 'non creato'}</span></div>
       ${wb ? `<div class="kv"><span>Saldo bot</span><span>${nf(wb.sol, 4)} SOL · ${nf(wb.usdc, 2)} USDC</span></div>` : ''}
-      <div class="kv"><span>Phantom</span><span class="addr">${s.user.address ? short(s.user.address) : 'non collegato'}</span></div>
+      <div class="kv"><span><i class="srcb ph">Phantom</i></span><span class="addr">${s.user.address ? short(s.user.address) : 'non collegato'}</span></div>
       ${ub ? `<div class="kv"><span>Saldo Phantom</span><span>${nf(ub.sol, 4)} SOL · ${nf(ub.usdc, 2)} USDC</span></div>` : ''}
       <div class="kv"><span>Prelievi verso</span><span class="addr">${s.user.withdrawAddress ? short(s.user.withdrawAddress) : '— (impostato al primo deposito)'}</span></div>
       ${s.realTxs.length ? `<div class="lbl" style="margin-top:6px">Transazioni reali</div>${s.realTxs.slice(0, 6).map((x) => `<div class="kv"><span>${hhmm(x.t)} ${esc(x.label)}</span><a href="${x.url}" target="_blank" rel="noopener">${x.err ? '⚠ ' : ''}Solscan</a></div>`).join('')}` : ''}
       ${s.lastErr ? `<div class="mu" style="font-size:11px">Ultimo avviso: ${esc(s.lastErr)}</div>` : ''}`;
     // pulsante Avvia/Pausa
     const run = $('#runBtn'); run.classList.toggle('on', s.trading);
+    { const rp = $('#runPill'); if (rp) { rp.textContent = s.trading ? 'ATTIVO' : 'IN PAUSA'; rp.className = `mode st ${s.trading ? 'run-on' : 'run-off'}`; } }
     run.innerHTML = s.trading ? '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg><span>Pausa</span>' : '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>Avvia</span>';
     $('#navPh').textContent = s.user.address ? short(s.user.address).slice(0, 6) : 'Phantom';
   }

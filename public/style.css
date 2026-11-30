@@ -487,3 +487,94 @@ code.tok{display:block;margin-top:6px;padding:10px;border-radius:10px;background
 .fd-x{font-size:13px;line-height:1.4;color:#e7ecf7}.fd-r .fd-x{margin-top:2px}
 .fm-why{font-size:12px;color:#ffc48a;margin-top:3px;line-height:1.35}
 .fmini>b{white-space:nowrap}
+
+/* =====================================================================
+   Tema Solana (v35) — solo colori. Viola #9945FF → verde #14F195 su fondo scuro.
+   Testi verificati WCAG AA (≥4.5:1) sul fondo delle card.
+   ===================================================================== */
+:root{--bg:#07060f;--card:rgba(20,18,38,.8);--card2:rgba(24,21,46,.82);--line:rgba(176,160,255,.12);--line2:rgba(176,160,255,.22);
+--tx:#f1eeff;--mu:#a29dc0;--mu2:#8a85aa;
+--sol-p:#9945ff;--sol-p2:#b98bff;--sol-t:#14f195;--sol-c:#5fd4ff;
+--mint:#14f195;--red:#ff6b81;--amber:#ffc266;--teal:#5fd4ff;--violet:#b98bff;
+--sol-grad:linear-gradient(135deg,#9945ff 0%,#6e6bff 45%,#14f195 100%);--sol-grad-btn:linear-gradient(135deg,#a66bff 0%,#7fa8ff 50%,#14f195 100%);
+--glow-p:0 0 0 1px rgba(153,69,255,.25),0 10px 32px rgba(153,69,255,.18);--glow-t:0 0 0 1px rgba(20,241,149,.22),0 10px 32px rgba(20,241,149,.14)}
+.app-bg{background:radial-gradient(90% 50% at 90% -10%,rgba(153,69,255,.22) 0%,transparent 60%),radial-gradient(80% 40% at -10% 105%,rgba(20,241,149,.13) 0%,transparent 60%),var(--bg)}
+.app-bg:after{background-image:linear-gradient(rgba(176,160,255,.03) 1px,transparent 1px),linear-gradient(90deg,rgba(176,160,255,.03) 1px,transparent 1px)}
+.glass{border-color:var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 10px 30px rgba(0,0,0,.3)}
+button:focus-visible,[tabindex]:focus-visible{outline-color:var(--sol-p2)}
+/* marchio e barra superiore */
+h1.t{background:linear-gradient(90deg,#f1eeff,#c9b2ff 45%,#14f195);-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo i{background:linear-gradient(180deg,#14f195,#0a9d63);box-shadow:0 0 18px rgba(20,241,149,.35)}
+.logo i:nth-child(2){background:linear-gradient(180deg,#c49bff,#9945ff);box-shadow:0 0 18px rgba(153,69,255,.4)}
+.topbar{background:rgba(9,7,20,.94);border-bottom:1px solid transparent;border-image:linear-gradient(90deg,rgba(153,69,255,.55),rgba(20,241,149,.45)) 1}
+.brand{background:linear-gradient(90deg,#d2bcff,#14f195);-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand-mk i{background:#14f195}.brand-mk i:nth-child(2){background:#9945ff}
+/* pulsanti */
+.btn.pri,.run{background:var(--sol-grad-btn);color:#0a0618;box-shadow:0 6px 24px rgba(153,69,255,.3),0 2px 10px rgba(20,241,149,.18)}
+.btn.pri:active,.run:active{filter:brightness(.93)}
+.run.on{background:rgba(255,255,255,.07);color:var(--tx);border:1px solid var(--line2);box-shadow:none}
+.btn.ghost{border-color:var(--line2)}
+.btn.dan{background:#3a1022;color:#ffb3c0;border:1px solid #8a2a48}
+input.in,select.in{background:rgba(10,8,24,.75)}
+input.in:focus{border-color:var(--sol-p2);box-shadow:0 0 0 3px rgba(153,69,255,.22)}
+.tgl.on{background:linear-gradient(90deg,#9945ff,#14f195)}
+.bar>i{background:linear-gradient(90deg,#9945ff,#14f195);box-shadow:0 0 12px rgba(20,241,149,.45)}
+.lnk,.sec .lnk{color:var(--sol-p2)}
+a{color:#9cc9ff}
+/* card chiave: Saldo, Guadagno oggi/totale */
+.stat-card{position:relative;overflow:hidden}
+#cSaldo,#cToday,#cTot{border:1px solid transparent;background:linear-gradient(var(--card2),var(--card2)) padding-box,linear-gradient(135deg,rgba(153,69,255,.75),rgba(20,241,149,.6)) border-box;box-shadow:var(--glow-p)}
+#cSaldo:before,#cTot:before{content:"";position:absolute;right:-60px;top:-70px;width:170px;height:170px;border-radius:50%;background:radial-gradient(circle,rgba(153,69,255,.25),transparent 65%);pointer-events:none}
+#cToday:before{content:"";position:absolute;right:-60px;top:-70px;width:170px;height:170px;border-radius:50%;background:radial-gradient(circle,rgba(20,241,149,.18),transparent 65%);pointer-events:none}
+#cSaldo .sc-v{background:linear-gradient(90deg,#f1eeff,#d6c4ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sc-v.mint,.sc-v.red{text-shadow:0 0 18px currentColor}
+.wh-glow{background:radial-gradient(circle,rgba(153,69,255,.3),transparent 65%)}
+/* profitto / perdita: sempre verde / rosso */
+.mint{color:var(--mint)}.red{color:var(--red)}
+.pill{background:rgba(20,241,149,.14);color:var(--mint);border:1px solid rgba(20,241,149,.3)}.pill.neg{background:rgba(255,107,129,.14);color:var(--red);border-color:rgba(255,107,129,.32)}
+.badge{background:var(--red);box-shadow:0 0 0 2px #07060f}
+/* stati: SIM, REALE, DEMO, in pausa, attivo */
+.mode.sim,.badge-m.sim{background:rgba(95,212,255,.12);color:#8fe2ff;border:1px solid rgba(95,212,255,.45)}
+.mode.real,.badge-m.real{background:#e8334f;color:#fff;border:1px solid #ff9aab;box-shadow:0 0 14px rgba(255,61,94,.55)}
+.mode.demo{background:rgba(255,194,102,.13);color:var(--amber);border:1px solid rgba(255,194,102,.45)}
+.mode.st{gap:5px}.mode.st:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.mode.st.run-on{background:rgba(20,241,149,.12);color:var(--mint);border:1px solid rgba(20,241,149,.42)}
+.mode.st.run-off{background:rgba(255,194,102,.12);color:var(--amber);border:1px solid rgba(255,194,102,.42)}
+.live{color:var(--mint)}.live i{background:var(--mint);box-shadow:0 0 8px var(--mint)}
+.live.off{color:var(--amber)}.live.off i{background:var(--amber);box-shadow:0 0 8px var(--amber)}
+/* fonti: Pump.fun e Phantom */
+.srcb{display:inline-block;font-style:normal;font-size:10px;font-weight:800;letter-spacing:.6px;text-transform:none;padding:1px 7px;border-radius:999px;vertical-align:1px}
+.srcb.pf{background:rgba(20,241,149,.12);color:#7dfcc4;border:1px solid rgba(20,241,149,.38)}
+.srcb.ph{background:rgba(171,159,242,.16);color:#cbc2ff;border:1px solid rgba(171,159,242,.45)}
+.tcard .src{color:var(--mu)}
+/* classifica: consigliato ★ ed escluso ⚠ */
+.pill-sug{background:linear-gradient(135deg,rgba(153,69,255,.3),rgba(20,241,149,.25));color:#e9ffd9;border:1px solid rgba(20,241,149,.5);font-weight:800}
+.tcard.sug{border:1px solid transparent;background:linear-gradient(var(--card),var(--card)) padding-box,linear-gradient(135deg,rgba(153,69,255,.8),rgba(20,241,149,.7)) border-box;box-shadow:var(--glow-t)}
+.tcard .why,.fm-why{color:#ffc78f}
+.tcard .av{background:linear-gradient(160deg,#3a2470,#122a3a);color:#e6dcff}
+.tcard .score.hi{border-color:var(--mint);color:#b9ffe0;box-shadow:0 0 12px rgba(20,241,149,.3)}
+.tcard .score.mid{border-color:var(--amber);color:#ffe1b8}
+.tcard .score.lo{border-color:var(--red);color:#ffc6cf}
+.tcard .tc-g>div{background:rgba(176,160,255,.06);border:1px solid rgba(176,160,255,.08)}
+.tc-sh{color:var(--sol-p2)}
+.chip{background:rgba(176,160,255,.06);border-color:var(--line2);color:var(--tx)}
+.chip.on,.chip.pri{background:linear-gradient(135deg,rgba(153,69,255,.32),rgba(20,241,149,.2));border-color:rgba(185,139,255,.6);color:#fff}
+/* navigazione in basso */
+nav.tabs{background:rgba(9,7,20,.96);border-top:1px solid rgba(176,160,255,.16)}
+nav.tabs button.on{color:#e2d6ff}
+nav.tabs button.on svg{color:var(--mint);filter:drop-shadow(0 0 6px rgba(20,241,149,.45))}
+/* stato del copytrading */
+.why[data-level=ok] .why-dot{background:var(--mint);box-shadow:0 0 8px var(--mint)}
+.why[data-level=info] .why-dot{background:var(--sol-c)}
+.why[data-level=warn] .why-dot{background:var(--amber)}
+.why[data-level=stop] .why-dot{background:var(--red);box-shadow:0 0 8px var(--red)}
+.warn,.banner-in{background:rgba(48,32,8,.85);border-color:#7a5418;color:#ffdca0}
+.sheet{background:rgba(16,13,34,.985)}
+.console{background:#0a0816}
+.sw.on{background:linear-gradient(90deg,#9945ff,#14f195);border-color:rgba(20,241,149,.6)}
+.seg button.on{background:linear-gradient(135deg,rgba(153,69,255,.35),rgba(20,241,149,.25));border-color:#b98bff;color:#fff}
+.seg button.hot.on{background:#5a1426;border-color:#ff6b81;color:#ffc6cf}
+.switch{border-bottom-color:var(--line)}
+.follow{background:var(--sol-grad-btn);color:#0a0618;border:0;box-shadow:0 4px 16px rgba(153,69,255,.28)}
+.follow.off{background:rgba(255,255,255,.07);color:var(--tx);border:1px solid var(--line2);box-shadow:none}
+.tcard .why{background:rgba(255,194,102,.08);border:1px solid rgba(255,194,102,.3);border-radius:10px;padding:7px 10px}.tcard .why:before{content:"⚠ Escluso: ";font-weight:800}
