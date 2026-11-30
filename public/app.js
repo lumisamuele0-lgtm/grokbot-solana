@@ -899,6 +899,28 @@
     $('#whyB').innerHTML = sc && sc.best && sc.best.length ? sc.best.slice(0, 3).map((x) => `<div class="why-r"><span>${esc(x.name)} · ${esc(x.symbol)} ${x.side === 'SHORT' ? '▼' : '▲'}</span><div class="cbar"><i style="width:${Math.max(0, Math.min(100, x.score * 100))}%"></i><b style="left:${Math.min(100, x.thr * 100)}%"></b></div><span class="mu small">${nf(Math.max(0, x.score) * 100, 0)}% / ${nf(x.thr * 100, 0)}% · ${x.yes}/${x.need} analisti</span></div>`).join('') : '';
     $('#whyAct').innerHTML = w.action === 'start' ? '<button class="btn pri sm" data-a="toggle" type="button">▶ Avvia</button>' : w.action === 'rearm' ? '<button class="btn sm" data-a="rearm" type="button">Riarma il bot</button>' : '';
   }
+  // ---- «Cosa sta facendo adesso»
+  const NOW_IC = { 'seen-buy': ['👀', 'info'], 'seen-sell': ['👀', 'info'], notswap: ['·', 'mute'], copy: ['✅', 'good'], skip: ['⏭️', 'warn'], tp: ['💰', 'good'], stop: ['🛑', 'bad'], 'leader-exit': ['↩️', 'info'], close: ['🏁', 'info'], replace: ['🔁', 'info'], drop: ['🚫', 'warn'], quiet: ['⏳', 'mute'], start: ['▶️', 'good'], pause: ['⏸️', 'warn'], kill: ['⛔', 'bad'], watch: ['👁️', 'info'] };
+  const romeT = (t) => new Date(t).toLocaleTimeString('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit' });
+  const agoT = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s} s fa` : s < 3600 ? `${Math.round(s / 60)} min fa` : s < 86400 ? `${Math.round(s / 3600)} h fa` : `${Math.round(s / 86400)} g fa`; };
+  let nowAv = null;
+  function nowStatus() {
+    const el = $('#nowSt'); if (!el || !nowAv) return;
+    const a = nowAv; const src = a.sources || {};
+    const bad = [['rpc', 'RPC Solana'], ['dexscreener', 'DexScreener'], ['pumpfun', 'Pump.fun']].filter(([k]) => src[k] === false).map(([, n]) => n);
+    const next = a.nextCheck ? Math.round((a.nextCheck - Date.now()) / 1000) : null;
+    el.innerHTML = `<span>🔄 ultimo controllo ${a.lastCheck ? `${romeT(a.lastCheck)} (${agoT(a.lastCheck)})` : '—'}</span><span>${next == null ? 'prossimo: alla ripartenza' : next > 0 ? `prossimo tra ${next} s` : 'controllo in corso…'}${src.ws ? ' · avvisi istantanei attivi' : ''}</span><span class="${bad.length ? 'amber' : 'mint'}">${bad.length ? `⚠ non rispondono: ${esc(bad.join(', '))}` : '● fonti dati ok'}</span>`;
+  }
+  function renderNow(s) {
+    const a = s.copy && s.copy.activity; if (!a || !$('#nowCard')) return;
+    nowAv = a;
+    $('#nowCard').dataset.level = a.now.level || 'ok';
+    $('#nowT').textContent = a.now.text;
+    $('#nowTr').innerHTML = a.traders.length ? a.traders.map((t) => `<div class="now-trl"><b>${esc(t.user)}</b><span class="mu">${t.lastActivity ? `ultima attività ${romeT(t.lastActivity)} (${agoT(t.lastActivity)})` : 'nessuna attività vista finora'}</span><span>${esc(t.doing)}</span></div>`).join('') : '';
+    $('#nowTl').innerHTML = a.items.length ? a.items.slice(0, 10).map((x) => { const ic = NOW_IC[x.kind] || ['•', 'info']; const cls = x.kind === 'close' && x.pnl != null ? (x.pnl >= 0 ? 'good' : 'bad') : ic[1]; return `<li class="tl-${cls}"><span class="tl-i" aria-hidden="true">${ic[0]}</span><span class="tl-x">${esc(x.text)}</span><time class="mono">${romeT(x.t)}</time></li>`; }).join('') : '<li class="tl-mute"><span class="tl-i" aria-hidden="true">⏳</span><span class="tl-x">Qui compariranno, in parole semplici, le cose che faccio: acquisti visti, copie, acquisti saltati con il motivo, uscite.</span></li>';
+    nowStatus();
+  }
+  setInterval(nowStatus, 1000);
   function render(s) {
     if (!s) return;
     const real = s.mode === 'REAL';
@@ -908,6 +930,7 @@
     $('#demoPill').classList.toggle('hidden', !(s.host && s.host.demo));
     const lv = $('#live'); lv.classList.toggle('off', !s.live); lv.lastChild.textContent = s.live ? 'LIVE' : 'IN ATTESA';
     renderDash(s);
+    try { renderNow(s); } catch {}
     renderBoard(s);
     $('#heroMeta').textContent = `${nf(s.equity, s.base === 'SOL' ? 4 : 2)} ${s.base} · vincenti ${s.winRate == null ? '—' : nf(s.winRate, 0) + '%'} (${s.wins}/${s.wins + s.losses}) · commissioni ${nf(s.fees, s.base === 'SOL' ? 5 : 3)} ${s.base} · ROI ${nf(s.roi, 2)}x`;
     const kb = $('#killBox'); kb.classList.toggle('hidden', !s.killed);

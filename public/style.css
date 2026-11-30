@@ -578,3 +578,26 @@ nav.tabs button.on svg{color:var(--mint);filter:drop-shadow(0 0 6px rgba(20,241,
 .follow{background:var(--sol-grad-btn);color:#0a0618;border:0;box-shadow:0 4px 16px rgba(153,69,255,.28)}
 .follow.off{background:rgba(255,255,255,.07);color:var(--tx);border:1px solid var(--line2);box-shadow:none}
 .tcard .why{background:rgba(255,194,102,.08);border:1px solid rgba(255,194,102,.3);border-radius:10px;padding:7px 10px}.tcard .why:before{content:"⚠ Escluso: ";font-weight:800}
+/* ---- «Cosa sta facendo adesso» */
+.now-card{position:relative;padding:16px;margin-bottom:12px;border:1px solid transparent;background:linear-gradient(rgba(22,18,44,.92),rgba(22,18,44,.92)) padding-box,linear-gradient(135deg,rgba(153,69,255,.85),rgba(20,241,149,.7)) border-box;box-shadow:var(--glow-p)}
+.now-h{display:flex;align-items:center;gap:8px}
+.now-dot{width:10px;height:10px;border-radius:50%;background:var(--mint);box-shadow:0 0 10px var(--mint);animation:pulse 1.6s infinite;flex:none}
+.now-card[data-level=stop] .now-dot{background:var(--amber);box-shadow:0 0 10px var(--amber);animation:none}
+.now-card[data-level=warn] .now-dot,.now-card[data-level=info] .now-dot{background:var(--sol-c);box-shadow:0 0 10px var(--sol-c)}
+.now-h .lbl{color:#d6c4ff}
+.now-live{margin-left:auto;font-size:10px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:var(--mint)}
+.now-t{margin:10px 0 8px;font-size:20px;font-weight:800;line-height:1.3;letter-spacing:-.3px;color:var(--tx)}
+.now-st{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mu);padding-bottom:10px;border-bottom:1px solid var(--line)}
+.now-tr{display:grid;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.now-tr:empty{display:none}
+.now-trl{display:grid;gap:1px;font-size:13px;line-height:1.35}.now-trl b{font-size:14px}.now-trl .mu{font-size:12px}
+.now-sub{margin:10px 0 4px;font-size:10.5px;letter-spacing:1.3px;text-transform:uppercase;font-weight:700;color:var(--mu)}
+.now-tl{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.now-tl li{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:start;padding:7px 8px;border-radius:10px;font-size:13px;line-height:1.38;border-left:3px solid transparent}
+.now-tl .tl-i{text-align:center}
+.now-tl time{font-size:11.5px;color:var(--mu);padding-top:1px}
+.now-tl .tl-good{border-left-color:var(--mint);background:rgba(20,241,149,.06)}
+.now-tl .tl-bad{border-left-color:var(--red);background:rgba(255,107,129,.07)}
+.now-tl .tl-warn{border-left-color:var(--amber);background:rgba(255,194,102,.05)}
+.now-tl .tl-info{border-left-color:var(--sol-p2)}
+.now-tl .tl-mute{color:var(--mu)}

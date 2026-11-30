@@ -705,7 +705,8 @@ class Engine extends EventEmitter {
       else if (r.action === 'partial') {
         const fc = p.failCount || 0;
         await this.sellPosition(p, r.frac, r.reason, null, r.stage);
-        if (p.copy && r.stage === 'c1' && (p.failCount || 0) === fc) p.copyTp1 = true; // presa parziale della copia fatta (o saltata perché troppo piccola)
+        if (p.copy && r.stage === 'c1' && (p.failCount || 0) === fc) { p.copyTp1 = true; // presa parziale della copia fatta (o saltata perché troppo piccola)
+          try { this.copy.act('tp', `Presa di profitto su $${p.symbol} (${p.copy.username || 'trader'}): +${(r.change || 0).toFixed(0)}%, ho venduto il ${Math.round((r.frac || 0) * 100)}% e lascio correre il resto con un trailing stop`, { wallet: p.copy.wallet, symbol: p.symbol }); } catch {} }
       }
     }
     this.actx = null;
@@ -829,6 +830,7 @@ class Engine extends EventEmitter {
   async killSwitch(reason) {
     const b = this.book; if (b.killed) return;
     b.killed = true; b.killReason = reason; this.cfg.trading = false; this.saveCfg();
+    try { if (this.copy) this.copy.act('kill', `Mi sono fermato per sicurezza: ${reason}`); } catch {}
     this.bump('RISCHIO');
     this.agent('RISCHIO', `KILL SWITCH: ${reason}. Vendo tutto e mi fermo.`, 'kill');
     this.log('RISCHIO', `KILL SWITCH attivato: ${reason}`, 'error');
@@ -911,6 +913,7 @@ class Engine extends EventEmitter {
     if (on && this.book.killed) throw new Error('Kill switch attivo: riarma il bot prima di ripartire');
     if (on && this.cfg.mode === 'REAL' && !this.ks.kp) throw new Error('Sblocca il portafoglio del bot con la password');
     this.cfg.trading = !!on; this.saveCfg();
+    if (this.copy) { if (on) { this.copy.startedAt = Date.now(); this.copy.lastQuietAt = 0; } try { this.copy.act(on ? 'start' : 'pause', on ? 'Ho iniziato: osservo i trader che segui e copio i loro acquisti se passano i controlli' : 'Messo in pausa: non copio nuovi acquisti, le copie aperte restano protette da stop e obiettivi'); } catch {} }
     if (on && !(this.desk.st.coins || []).length) this.desk.pickCoins(Date.now(), true);
     this.log('SISTEMA', on ? 'Trading AVVIATO · 12 analisti al lavoro, Alpha e Omega pronti a operare' : 'Trading in PAUSA (le posizioni aperte restano protette da stop e target)');
     this.emit('ev', { type: 'trading', on: !!on });
@@ -1189,7 +1192,7 @@ class Engine extends EventEmitter {
       lab: { today: { runs: runsToday.length, promotions: runsToday.filter((x) => x.promoted).length, rejections: runsToday.filter((x) => !x.promoted).length }, totals: { ...lab.totals } },
       why: { code: why.code, level: why.level, text: why.text },
       strategy: 'copytrading',
-      copy: this.copy ? (() => { const v = this.copy.view(now); return { ...v, board: v.board.slice(0, 10), boardCount: v.board.length }; })() : null,
+      copy: this.copy ? (() => { const v = this.copy.view(now); return { ...v, board: v.board.slice(0, 10), boardCount: v.board.length, activity: this.copy.activityView(now, 30) }; })() : null,
     };
   }
   snapshot() {

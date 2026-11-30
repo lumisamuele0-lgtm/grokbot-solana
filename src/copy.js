@@ -188,6 +188,51 @@ function parseSwap(tx, wallet) {
   return null;
 }
 
+// ---- parole semplici per «Cosa sta facendo adesso» (niente gergo)
+function plainIssue(x) {
+  const s = String(x || '');
+  if (/^sniper/.test(s)) return 'compra nei primissimi secondi di vita dei token (sniper)';
+  if (/troppo veloce/.test(s)) return 'rivende troppo in fretta per poterlo seguire';
+  if (/colpo fortunato/.test(s)) return 'quasi tutto il suo guadagno viene da un solo colpo fortunato';
+  if (/^win rate/.test(s)) return 'vince troppo poco spesso';
+  if (/^bundle/.test(s)) return 'compra a raffica nello stesso istante (bundle)';
+  if (/^in perdita/.test(s)) return 'ultimamente è in perdita';
+  if (/^inattivo/.test(s)) return 'è fermo da tempo';
+  return s;
+}
+function plainReason(reason) {
+  const s = String(reason || ''); let m;
+  if (/^kill switch/.test(s)) return 'il bot è fermo per sicurezza (kill switch)';
+  if (s === 'bot in pausa') return 'il bot è in pausa';
+  if ((m = s.match(/^acquisto di (\d+) s fa/))) { const n = Number(m[1]); return `l'ho visto ${n < 120 ? `${n} secondi` : n < 7200 ? `${Math.round(n / 60)} minuti` : `${Math.round(n / 3600)} ore`} dopo: troppo tardi per copiarlo bene`; }
+  if (/^limite di perdita giornaliera/.test(s)) return 'raggiunto il limite di perdita di oggi';
+  if (/wallet del bot bloccato/.test(s)) return 'il wallet del bot è bloccato';
+  if ((m = s.match(/^già (\d+) posizioni aperte \(massimo (\d+)\)/))) return `ho già ${m[1]} copie aperte (il massimo è ${m[2]})`;
+  if (/^abbiamo già questo token/.test(s)) return 'questo token ce l\'ho già';
+  if ((m = s.match(/^trader escluso dai filtri: (.*)$/))) return `trader escluso: ${plainIssue(m[1])}`;
+  if ((m = s.match(/^pausa dopo l'ultima chiusura \((\d+) min\)/))) return `ho chiuso da poco questo token: aspetto ancora ${m[1]} min`;
+  if (/^DexScreener non risponde/.test(s)) return 'non riesco a leggere prezzo e liquidità del token (DexScreener non risponde)';
+  if ((m = s.match(/^liquidità (.+?) < (.+)$/))) return m[1] === 'sconosciuta' ? 'non si sa quanta liquidità ha il token: troppo rischioso' : `troppa poca liquidità (${m[1]}, minimo ${m[2]})`;
+  if ((m = s.match(/^token nato da (\d+) min/))) return `token troppo nuovo (nato da ${m[1]} min)`;
+  if ((m = s.match(/^prezzo già \+(\d+)%/))) return `il prezzo era già salito del ${m[1]}% rispetto al suo acquisto`;
+  if ((m = s.match(/^controlli anti-truffa: (.*)$/))) return `il token non ha passato i controlli anti-truffa (${m[1]})`;
+  if (/^esposizione su questo trader/.test(s)) return 'su questo trader ho già investito il massimo consentito';
+  if (/^importo troppo piccolo/.test(s)) return 'l\'importo da copiare sarebbe troppo piccolo';
+  if (/^esecuzione rifiutata/.test(s)) return 'il prezzo di esecuzione era troppo sfavorevole';
+  if (/^SOL per commissioni/.test(s)) return 'mancano i SOL per le commissioni';
+  return s;
+}
+function plainExit(reason) {
+  const s = String(reason || ''); let m;
+  if ((m = s.match(/^Stop-loss (-?[\d.]+)%/))) return `stop-loss: il prezzo è sceso del ${Math.abs(Number(m[1])).toFixed(0)}%`;
+  if (/^Target finale/.test(s)) return 'obiettivo finale raggiunto';
+  if (/^Trailing stop/.test(s)) return 'dopo la presa di profitto il prezzo è sceso dal massimo: incasso il resto';
+  if (/^Token fermo/.test(s)) return 'il token è fermo da ore: libero il capitale';
+  if (/^Il trader .* ha venduto/.test(s)) return 'il trader ha venduto, esco anche io';
+  return s.replace(/ · \d+ pres[ae] parzial[ei]$/, '');
+}
+const fmtSol = (x) => (x >= 1 ? x.toFixed(2) : x >= 0.01 ? x.toFixed(3) : x.toPrecision(2)).replace('.', ',');
+
 class Copy {
   constructor(e) {
     this.e = e;
@@ -207,8 +252,8 @@ class Copy {
   _initState() {
     const s = this.e.st;
     if (!s.copy) s.copy = { followed: [], cursors: {}, stats: {}, dropped: [], board: [], boardAt: 0 };
-    for (const k of ['scores', 'missing']) if (!s.copy[k] || typeof s.copy[k] !== 'object') s.copy[k] = {};
-    for (const k of ['skips', 'events']) if (!Array.isArray(s.copy[k])) s.copy[k] = [];
+    for (const k of ['scores', 'missing', 'tstate']) if (!s.copy[k] || typeof s.copy[k] !== 'object') s.copy[k] = {};
+    for (const k of ['skips', 'events', 'activity']) if (!Array.isArray(s.copy[k])) s.copy[k] = [];
     if (!s.archiveTrading && (s.desk || s.feed)) s.archiveTrading = { desk: s.desk || null, feed: s.feed || null, at: Date.now() }; // lo storico SIM resta in st.books
   }
   followed() { return this.e.st.copy.followed || []; }
@@ -222,8 +267,24 @@ class Copy {
     const s = this.e.st.copy; const it = { t: Date.now(), wallet: f.wallet, user: f.username || shortAddr(f.wallet), mint: sw && sw.mint, symbol: (extra.symbol) || (sw && sw.mint ? shortAddr(sw.mint) : null), reason, lagSec: sw && sw.t ? Math.round((Date.now() - sw.t) / 1000) : null };
     s.skips.unshift(it); if (s.skips.length > 40) s.skips.length = 40;
     this.e.log('COPY', `non copio ${it.symbol || ''} di ${it.user}: ${reason}`);
+    this.act('skip', `Non ho copiato ${it.user}${extra.symbol ? ` su $${extra.symbol}` : ''}: ${plainReason(reason)}`, { wallet: f.wallet, symbol: extra.symbol || null });
     return null;
   }
+  // «Cosa sta facendo adesso»: diario in parole semplici (ultimi 200, salvato nello stato)
+  act(kind, text, extra = {}) {
+    const s = this.e.st.copy; if (!Array.isArray(s.activity)) s.activity = [];
+    const t = Date.now(); const prev = s.activity[0];
+    // operazioni non-swap ripetute dello stesso trader: una riga sola con il conteggio
+    if (kind === 'notswap' && prev && prev.kind === kind && prev.wallet === extra.wallet && t - prev.t < 10 * 60000) {
+      prev.n = (prev.n || 1) + 1; prev.t = t; prev.text = `${text.replace(/^(\S+) ha fatto un'operazione/, `$1 ha fatto ${prev.n} operazioni`).replace(/che non è una compravendita/, 'che non sono compravendite')}`;
+      if (extra.wallet) this._tset(extra.wallet, { lastText: prev.text, lastKind: kind, lastAt: t });
+      return;
+    }
+    s.activity.unshift({ t, kind, text, ...extra }); if (s.activity.length > 200) s.activity.length = 200;
+    if (extra.wallet) this._tset(extra.wallet, { lastText: text, lastKind: kind, lastAt: t });
+  }
+  _tset(w, o) { const s = this.e.st.copy; if (!s.tstate || typeof s.tstate !== 'object') s.tstate = {}; s.tstate[w] = { ...(s.tstate[w] || {}), ...o }; }
+  uname(f) { return (f && (f.username || shortAddr(f.wallet))) || '?'; }
   event(kind, text, extra = {}) { const s = this.e.st.copy; s.events.unshift({ t: Date.now(), kind, text, ...extra }); if (s.events.length > 40) s.events.length = 40; }
 
   async refreshBoard(force = false) {
@@ -349,6 +410,7 @@ class Copy {
     this.follow(pick.wallet, { auto: true });
     const txt = `Cambio automatico: ${bad.f.username || shortAddr(bad.f.wallet)} (${bad.why}) → ${pick.username || shortAddr(pick.wallet)} (punteggio ${pick.score})`;
     this.event('replace', txt); this.e.log('COPY', txt);
+    this.act('replace', `Ho sostituito ${this.uname(bad.f)} (${/^punteggio|fuori dalla classifica/.test(bad.why) ? bad.why : plainIssue(bad.why)}) con ${pick.username || shortAddr(pick.wallet)}, che oggi ha numeri migliori`, { wallet: pick.wallet });
     return { out: bad.f.wallet, in: pick.wallet, why: bad.why };
   }
 
@@ -382,10 +444,23 @@ class Copy {
       if (!this.boardAt || now - this.boardAt > 8 * 60000) await this.refreshBoard();
       this._autoDrop(now);
       if (!this.canCopy(now)) return;
+      let seen = 0;
       for (const f of this.followed()) {
-        try { await this._pollWallet(f, now); } catch (err) { this.e.log('COPY', `${shortAddr(f.wallet)}: ${String(err.message || err).slice(0, 100)}`, 'warn'); }
+        try { seen += (await this._pollWallet(f, now)) || 0; } catch (err) { this.e.log('COPY', `${shortAddr(f.wallet)}: ${String(err.message || err).slice(0, 100)}`, 'warn'); }
       }
+      this.lastCheck = Date.now();
+      if (!seen) this._quiet(this.lastCheck);
     } finally { this.busy = false; }
+  }
+  // nessuna transazione nuova: una riga ogni 10 minuti al massimo (non riempiamo il diario)
+  _quiet(now) {
+    const ts = this.e.st.copy.tstate || {};
+    const lastTx = Math.max(0, ...this.followed().map((f) => (ts[f.wallet] && ts[f.wallet].lastTxAt) || 0));
+    const since = Math.max(lastTx, this.startedAt || 0, this.lastQuietAt || 0);
+    if (!since || now - since < 10 * 60000) return;
+    this.lastQuietAt = now;
+    const n = this.followed().length;
+    this.act('quiet', `Nessuna operazione nuova ${n === 1 ? 'del trader' : `dei ${n} trader`} negli ultimi 10 minuti: continuo a controllare`);
   }
   canCopy(now = Date.now()) { return !!this.e.cfg.trading && !this.e.book.killed && this.whyIdle(now).level !== 'stop'; }
   // websocket: un avviso «il wallet X ha una transazione nuova» → controllo subito quel wallet (se libero), altrimenti al prossimo giro
@@ -394,7 +469,7 @@ class Copy {
     if (this.busy || this.e.busy) { this.pending.add(wallet); return; }
     if (!this.canCopy()) return;
     this.busy = true;
-    try { await this._pollWallet(f, Date.now()); } catch (err) { this.e.log('COPY', `${shortAddr(wallet)}: ${String(err.message || err).slice(0, 100)}`, 'warn'); }
+    try { await this._pollWallet(f, Date.now()); this.lastCheck = Date.now(); } catch (err) { this.e.log('COPY', `${shortAddr(wallet)}: ${String(err.message || err).slice(0, 100)}`, 'warn'); }
     finally { this.busy = false; }
     if (this.pending.size) { const w = [...this.pending][0]; this.pending.delete(w); setTimeout(() => this.pollNow(w).catch(() => {}), 50); }
   }
@@ -403,7 +478,7 @@ class Copy {
     const r = this.rules(); const eq = Math.max(1e-9, this.e.equity());
     for (const f of [...this.followed()]) {
       const st = this.statsOf(f.wallet);
-      if (st.pnl < 0 && (-st.pnl / eq) * 100 >= r.dropDrawdownPct) this.unfollow(f.wallet, `drawdown delle nostre copie (${((-st.pnl / eq) * 100).toFixed(0)}% ≥ ${r.dropDrawdownPct}%)`);
+      if (st.pnl < 0 && (-st.pnl / eq) * 100 >= r.dropDrawdownPct) { this.unfollow(f.wallet, `drawdown delle nostre copie (${((-st.pnl / eq) * 100).toFixed(0)}% ≥ ${r.dropDrawdownPct}%)`); this.act('drop', `Ho smesso di seguire ${this.uname(f)}: le sue copie ci hanno fatto perdere troppo`); }
     }
   }
 
@@ -414,19 +489,36 @@ class Copy {
     let sigs;
     try { sigs = await this.rpc.signatures(f.wallet, before ? { limit: 50, until: before } : { limit: 1 }); this._src('rpc', true); }
     catch (err) { this._src('rpc', false, err.message); throw err; }
-    if (!sigs || !sigs.length) return;
+    this._tset(f.wallet, { lastCheck: Date.now() });
+    if (!sigs || !sigs.length) return 0;
     // la prima volta salva solo il cursore, senza copiare lo storico (evitiamo di inseguire trade già chiusi)
-    if (!before) { cur[f.wallet] = sigs[0].signature; this.e.save(); return; }
+    if (!before) { cur[f.wallet] = sigs[0].signature; this.act('watch', `Inizio a osservare ${this.uname(f)}: da ora copio i suoi nuovi acquisti se passano i controlli`, { wallet: f.wallet }); this.e.save(); return 0; }
     const fresh = sigs.filter((s) => !s.err).reverse();
     cur[f.wallet] = sigs[0].signature;
+    let mine = 0;
     for (const s of fresh) {
       let tx; try { tx = await this.rpc.tx(s.signature); } catch { continue; }
       if (!tx || !signedBy(tx, f.wallet)) continue; // transazioni che citano soltanto il wallet: non sono sue operazioni
-      const sw = parseSwap(tx, f.wallet); if (!sw) continue;
-      if (sw.side === 'SELL') await this._onLeaderSell(f, sw, now);
-      else if (sw.side === 'BUY') await this._onLeaderBuy(f, sw, Date.now());
+      mine++;
+      const at = s.blockTime ? s.blockTime * 1000 : Date.now();
+      this._tset(f.wallet, { lastTxAt: at });
+      const sw = parseSwap(tx, f.wallet);
+      if (!sw) { this.act('notswap', `${this.uname(f)} ha fatto un'operazione che non è una compravendita di token (per esempio un trasferimento): niente da copiare`, { wallet: f.wallet, sig: s.signature }); continue; }
+      this._tset(f.wallet, { lastSwapAt: sw.t || at, lastSide: sw.side });
+      if (sw.side === 'SELL') {
+        const held = this.e.book.positions.some((p) => p.copy && p.copy.wallet === f.wallet && p.mint === sw.mint);
+        const pct = Math.round((sw.sellPct != null ? sw.sellPct : 1) * 100);
+        this.act('seen-sell', `${this.uname(f)} ha venduto ${pct >= 90 ? 'tutto' : `il ${pct}%`} di un token${held ? (this.rules().exitWhenLeaderExits ? ': vendo anche io la stessa parte' : '') : ' che non avevo copiato: niente da fare'}`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
+        await this._onLeaderSell(f, sw, now);
+      } else if (sw.side === 'BUY') {
+        const amt = sw.solSpent > 0 ? `${fmtSol(sw.solSpent)} SOL` : sw.usdSpent > 0 ? `${sw.usdSpent.toFixed(2).replace('.', ',')} $` : null;
+        this.act('seen-buy', `${this.uname(f)} ha comprato un token${amt ? ` per ${amt}` : ''}: controllo se posso copiarlo`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
+        await this._onLeaderBuy(f, sw, Date.now());
+      }
     }
+    if (mine) this.lastQuietAt = 0;
     this.e.save();
+    return mine;
   }
 
   // il trader vende: usciamo nella stessa proporzione (vende il 40% → vendiamo il 40%; ≥ 90% → tutto)
@@ -437,7 +529,7 @@ class Copy {
     for (const p of pos) {
       try {
         if (pct >= 0.9) await this.e.closePosition(p, `Il trader ${f.username || shortAddr(f.wallet)} ha venduto`);
-        else if (pct >= 0.05) await this.e.sellPosition(p, pct, `Il trader ${f.username || shortAddr(f.wallet)} ha venduto il ${Math.round(pct * 100)}%`, null, 'cl');
+        else if (pct >= 0.05) { await this.e.sellPosition(p, pct, `Il trader ${f.username || shortAddr(f.wallet)} ha venduto il ${Math.round(pct * 100)}%`, null, 'cl'); this.act('leader-exit', `${this.uname(f)} ha venduto il ${Math.round(pct * 100)}% di $${p.symbol}: ho venduto anche io il ${Math.round(pct * 100)}% della copia`, { wallet: f.wallet, symbol: p.symbol }); }
       } catch (err) { this.e.log('COPY', `chiusura: ${err.message}`, 'warn'); }
     }
   }
@@ -504,6 +596,7 @@ class Copy {
       p.copy = { wallet: f.wallet, username: f.username, sig: sw.sig, source: 'pumpfun', leaderUsd, chasePct: chase != null ? +chase.toFixed(1) : null, lagSec: Math.round(lag) };
       p.bot = 'copy';
       const st = this.statsOf(f.wallet); st.copied++; st.lagSum = (st.lagSum || 0) + lag; this.e.st.copy.stats[f.wallet] = st;
+      this.act('copy', `Ho copiato ${this.uname(f)}: ho comprato ${e.fmtBase(p.costBase)} di $${p.symbol} (${Math.round(lag)} s dopo di lui${chase != null ? `, prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1).replace('.', ',')}% rispetto al suo` : ''})`, { wallet: f.wallet, symbol: p.symbol });
       this.event('copy', `copiato ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(lag)} s${chase != null ? ` · prezzo ${chase >= 0 ? '+' : ''}${chase.toFixed(1)}% vs trader` : ''}`, { symbol: p.symbol });
       this.e.log('COPY', `copiato acquisto di ${f.username || shortAddr(f.wallet)} su $${p.symbol} · ${e.fmtBase(p.costBase)} · ritardo ${Math.round(lag)} s`);
       this.e.save();
@@ -533,6 +626,8 @@ class Copy {
     this.e.st.copy.stats[tr.copy.wallet] = st;
     const r = this.rules();
     this.e.book.cooldown[`${tr.copy.wallet}:${tr.mint}`] = Date.now() + r.cooldownMin * 60000;
+    { const u = tr.copy.username || shortAddr(tr.copy.wallet); const kind = /^Il trader/.test(tr.reason || '') ? 'leader-exit' : /^Stop-loss/.test(tr.reason || '') ? 'stop' : 'close';
+      this.act(kind, `Ho chiuso la copia di ${u} su $${tr.symbol}: ${plainExit(tr.reason)} · ${(tr.pnl || 0) >= 0 ? 'guadagno' : 'perdita'} ${this.e.fmtBase(Math.abs(tr.pnl || 0))}`, { wallet: tr.copy.wallet, symbol: tr.symbol, pnl: tr.pnl }); }
     this.event('close', `chiusa $${tr.symbol} (${tr.copy.username || shortAddr(tr.copy.wallet)}) · ${tr.reason} · ${tr.pnl >= 0 ? '+' : ''}${this.e.fmtBase(tr.pnl || 0)}`, { symbol: tr.symbol, pnl: tr.pnl });
   }
 
@@ -590,6 +685,45 @@ class Copy {
     };
   }
 
+  // «Cosa sta facendo adesso»: una frase grande, il diario recente e una riga per trader
+  activityView(now = Date.now(), n = 12) {
+    const e = this.e; const cfg = e.cfg; const r = this.rules(); const act = this.e.st.copy.activity || []; const ts = this.e.st.copy.tstate || {};
+    const fol = this.followed(); const open = e.book.positions.filter((p) => p.copy);
+    const ago = (t) => { const m = Math.round((now - t) / 60000); return m < 1 ? 'meno di un minuto' : m === 1 ? '1 minuto' : m < 60 ? `${m} minuti` : `${Math.round(m / 60)} ore`; };
+    let level = 'ok'; let text;
+    const w = this.whyIdle(now);
+    if (e.book.killed) { level = 'stop'; text = 'Mi sono fermato per sicurezza (kill switch): premi «Riarma» e poi «Avvia»'; }
+    else if (!cfg.trading) { level = 'stop'; text = 'Sono in pausa: premi Avvia per iniziare'; }
+    else if (w.level === 'stop') { level = 'stop'; text = `Sono fermo: ${w.text}`; }
+    else if (!fol.length) { level = 'info'; text = 'Non sto seguendo nessun trader: apri la Classifica e premi «Segui»'; }
+    else {
+      const lastCopy = act.find((a) => a.kind === 'copy');
+      const lastBuy = act.find((a) => a.kind === 'seen-buy');
+      const startAt = this.startedAt || now;
+      if (lastCopy && now - lastCopy.t < 5 * 60000) text = lastCopy.text;
+      else {
+        const quiet = lastBuy ? ago(lastBuy.t) : null;
+        text = `Sto osservando ${fol.length} trader${open.length ? ` e tengo d'occhio ${open.length} ${open.length === 1 ? 'copia aperta' : 'copie aperte'}` : ''}, ${quiet ? `nessun acquisto nuovo negli ultimi ${quiet}` : now - startAt < 60000 ? 'ho appena iniziato' : `nessun acquisto nuovo da ${ago(startAt)}`}`;
+      }
+      if (w.level === 'info' || w.level === 'warn') level = w.level;
+    }
+    const traders = fol.map((f) => {
+      const t = ts[f.wallet] || {}; const mine = open.filter((p) => p.copy.wallet === f.wallet);
+      const sc = this.scoreOf(f.wallet); const iss = sc ? Sc.statsIssues(sc.stats, r).filter((x) => !/^inattivo/.test(x)) : [];
+      let doing;
+      if (!cfg.trading) doing = 'in pausa: non lo sto controllando';
+      else if (iss.length) doing = `lo osservo ma non lo copio: ${plainIssue(iss[0])}`;
+      else if (mine.length) doing = `ho ${mine.length === 1 ? `una copia aperta su $${mine[0].symbol}` : `${mine.length} copie aperte`}: esco quando esce lui o con stop e obiettivi`;
+      else doing = 'lo osservo: copio il suo prossimo acquisto se passa i controlli';
+      const last = Math.max(t.lastSwapAt || 0, t.lastTxAt || 0) || (sc && sc.stats && sc.stats.inactiveH != null && sc.at ? Math.round(sc.at - sc.stats.inactiveH * 3600e3) : null);
+      return { wallet: f.wallet, user: this.uname(f), lastActivity: last, lastSide: t.lastSide || null, lastCheck: t.lastCheck || null, doing, last: t.lastText || null };
+    });
+    // ok = ha risposto; false = ha dato errore; null = non ancora usata (es. DexScreener si chiama solo quando un trader compra)
+    const st = (k) => { const o = this.sources[k] || {}; return o.ok ? true : o.lastErr ? false : null; };
+    const srcOk = { rpc: st('rpc'), dexscreener: st('dexscreener'), pumpfun: st('pumpfun'), ws: st('ws') };
+    const poll = Math.max(10, r.pollSec) * 1000;
+    return { now: { text, level }, items: act.slice(0, n), total: act.length, traders, lastCheck: this.lastCheck || null, nextCheck: cfg.trading && this.lastCheck ? this.lastCheck + poll : null, pollSec: Math.max(10, r.pollSec), sources: srcOk };
+  }
   view(now = Date.now()) {
     const r = this.rules();
     const rs = this.rpc.status();
@@ -611,8 +745,9 @@ class Copy {
       events: (this.e.st.copy.events || []).slice(0, 20),
       dash: this.dashboard(now),
       why: this.whyIdle(now),
+      activity: this.activityView(now),
     };
   }
 }
 
-module.exports = { Copy, RULES, rulesOf, eligible, mergeBoards, normEntry, parseSwap, fetchPumpBoard, tokenMarket, shortAddr, isAddr };
+module.exports = { plainReason, plainIssue, plainExit, Copy, RULES, rulesOf, eligible, mergeBoards, normEntry, parseSwap, fetchPumpBoard, tokenMarket, shortAddr, isAddr };

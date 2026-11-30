@@ -302,3 +302,15 @@ Dalla v32 il bot **non usa più TREND 2–4H né la sala operativa a consenso** 
 
 ## Hosting cloud gratuito (sempre acceso, da iPhone)
 Vedi **HOSTING-CLOUD.md**: Northflank Sandbox gratuito, HTTPS, volume persistente `/data`, Dockerfile incluso.
+
+
+## 9h. «Cosa sta facendo adesso» (dalla cache v36)
+
+In cima alla Home c'è una casella che spiega, in parole semplici e aggiornata ogni 2 secondi:
+
+- **una frase grande** sullo stato attuale («Sono in pausa: premi Avvia per iniziare», «Sto osservando 4 trader, nessun acquisto nuovo negli ultimi 10 minuti», «Ho copiato gar0u: ho comprato … di $XYZ»);
+- **ultimo controllo e prossimo controllo**, e se le fonti dati (RPC Solana, DexScreener, Pump.fun) rispondono;
+- **una riga per ogni trader seguito**: ultima attività vista e cosa sta facendo il bot con lui;
+- **gli ultimi 10 avvenimenti** con ora (Roma) e colore: acquisto/vendita visti, operazione che non è una compravendita, copia fatta, acquisto saltato con il motivo (liquidità bassa, token troppo nuovo, prezzo già salito, trader escluso…), presa di profitto, stop, uscita insieme al trader, trader sostituito, nessuna operazione nuova da 10 minuti.
+
+Il diario tiene gli ultimi 200 avvenimenti, è salvato nello stato (resta dopo un riavvio) e compare anche in `/api/report` (`copy.activity`, ultimi 30).
