@@ -240,6 +240,26 @@ function plainExit(reason) {
 // $SIMBOLO (abcd…pump): molti token Pump.fun hanno lo stesso simbolo (copie dello stesso tema), l'indirizzo breve li distingue
 // importo all'italiana per le notifiche: 0,05 SOL · 12,40 USDC
 const itAmt = (x, base) => `${(+x || 0).toLocaleString('it-IT', { minimumFractionDigits: base === 'SOL' ? 2 : 2, maximumFractionDigits: base === 'SOL' ? 4 : 2 })} ${base || ''}`.trim();
+// righe del diario che si accorpano (con conteggio) invece di accumularsi
+const MERGE_KINDS = new Set(['notswap', 'seen-sell', 'stale']);
+function mergeText(kind, text, n, extra = {}) {
+  if (kind === 'notswap') return text.replace(/ ha fatto un'operazione/, ` ha fatto ${n} operazioni`).replace(/che non è una compravendita/, 'che non sono compravendite');
+  if (kind === 'seen-sell') return text.replace(/ ha venduto (tutto|il \d+%) del token (\S+)/, ` ha venduto in ${n} volte il token $2`);
+  if (kind === 'stale') return text.replace(/ho saltato \d+ operazion[ei]/, `ho saltato ${n} operazioni`);
+  return text;
+}
+// prezzo «subito dopo» l'acquisto del trader sulla curva Pump.fun: dal saldo della curva dopo la sua transazione
+// (SOL veri + 30 virtuali = riserva SOL virtuale x1; prezzo = x1² / k). null se la curva non è nella transazione.
+function curvePostSol(tx, mint) {
+  try {
+    const keys = (tx.transaction && tx.transaction.message && tx.transaction.message.accountKeys) || [];
+    const pda = Curve.curvePda(mint); const i = keys.findIndex((k) => (typeof k === 'string' ? k : k.pubkey) === pda);
+    const post = tx.meta && tx.meta.postBalances && tx.meta.postBalances[i];
+    if (i < 0 || !(post > 0)) return null;
+    const x1 = Math.max(0, post / 1e9 - 0.0015) + 30; // −0,0015 SOL di affitto dell'account
+    return x1 > 30 && x1 < 130 ? x1 : null;
+  } catch { return null; }
+}
 const tokLabel = (sym, mint) => { const s = String(sym || ''); const sh = mint ? shortAddr(mint) : ''; return !s || s === sh ? (sh || '?') : `$${s}${sh ? ` (${sh})` : ''}`; };
 const fmtSol = (x) => (x >= 1 ? x.toFixed(2) : x >= 0.01 ? x.toFixed(3) : x.toPrecision(2)).replace('.', ',');
 
@@ -285,15 +305,26 @@ class Copy {
     const { push, ...ex } = extra || {}; extra = ex;
     if (push) this.notify(push.kind || kind, push.title, push.body);
     const s = this.e.st.copy; if (!Array.isArray(s.activity)) s.activity = [];
-    const t = Date.now(); const prev = s.activity[0];
-    // operazioni non-swap ripetute dello stesso trader: una riga sola con il conteggio
-    if (kind === 'notswap' && prev && prev.kind === kind && prev.wallet === extra.wallet && t - prev.t < 10 * 60000) {
-      prev.n = (prev.n || 1) + 1; prev.t = t; prev.text = `${text.replace(/^(\S+) ha fatto un'operazione/, `$1 ha fatto ${prev.n} operazioni`).replace(/che non è una compravendita/, 'che non sono compravendite')}`;
-      if (extra.wallet) this._tset(extra.wallet, { lastText: prev.text, lastKind: kind, lastAt: t });
-      return;
+    const t = Date.now();
+    // righe «di contorno» ripetute (operazioni non-swap, vendite di token che non abbiamo, operazioni vecchie saltate):
+    // se nelle ultime 40 righe e negli ultimi 30 min c'è già la stessa riga dello stesso trader (e token), la aggiorniamo
+    // con il conteggio e la riportiamo in cima, invece di riempire il diario e far sparire gli avvenimenti veri
+    if (MERGE_KINDS.has(kind) && extra.wallet) {
+      const i = s.activity.slice(0, 40).findIndex((x) => x.kind === kind && x.wallet === extra.wallet && (kind !== 'seen-sell' || x.mint === extra.mint) && t - x.t < 30 * 60000);
+      if (i >= 0) {
+        const it = s.activity.splice(i, 1)[0]; it.n = (it.n || 1) + (extra.n || 1); it.t = t; it.text = mergeText(kind, text, it.n, extra); s.activity.unshift(it);
+        this._tset(extra.wallet, { lastText: it.text, lastKind: kind, lastAt: t });
+        return;
+      }
     }
     s.activity.unshift({ t, kind, text, ...extra }); if (s.activity.length > 200) s.activity.length = 200;
     if (extra.wallet) this._tset(extra.wallet, { lastText: text, lastKind: kind, lastAt: t });
+  }
+  // firme già lette per wallet (in memoria, ultime 400): niente doppioni se il cursore punta a un blocco poi scartato
+  _seen(wallet, sig, checkOnly = false) {
+    const m = this.seenSigs || (this.seenSigs = new Map()); let s = m.get(wallet); if (!s) { s = new Set(); m.set(wallet, s); }
+    if (checkOnly) return s.has(sig);
+    s.add(sig); if (s.size > 400) s.delete(s.values().next().value); return true;
   }
   // notifica push (iPhone): il server la manda ai dispositivi iscritti, se quel tipo è acceso nelle preferenze
   notify(kind, title, body) {
@@ -341,12 +372,20 @@ class Copy {
     return !!this.wsAlive && now - this.wsAlive < 75000;
   }
   pollPlan(now = Date.now()) {
-    const fl = this.followed(); const fast = Math.max(2, this.rules().pollSec) * 1000 * (this.pollMult || 1);
+    // backoff sui 429 al massimo 4× (3 s → 12 s); i wallet coperti dal websocket si ricontrollano comunque ogni 8 s,
+    // così anche se il websocket pubblico perde un avviso l'acquisto si vede entro ~10 s
+    const fl = this.followed(); const fast = Math.max(2, this.rules().pollSec) * 1000 * Math.min(4, this.pollMult || 1);
     const covered = fl.filter((f) => this.wsCovers(f.wallet, now)).length;
-    return { fastMs: fast, slowMs: Math.max(15000, fast), covered, total: fl.length, gapMs: Math.max(250, fast / Math.max(1, fl.length)), mult: this.pollMult || 1 };
+    return { fastMs: fast, slowMs: Math.max(8000, fast), covered, total: fl.length, gapMs: Math.max(250, fast / Math.max(1, fl.length)), mult: this.pollMult || 1 };
   }
   async _pollStep(now) {
-    if (!this.canCopy(now)) { this.urgent.clear(); return 1000; }
+    this.urgent = this.urgent || new Set(); this.lastPollAt = this.lastPollAt || {};
+    if (!this.canCopy(now)) { this.urgent.clear(); this.pausedSince = this.pausedSince || now; return 1000; }
+    // primo giro dopo l'avvio del server o dopo una pausa: si riparte dalle firme di adesso (vedi _pollWallet)
+    if (this.pausedSince !== null) {
+      this.rebase = new Set(this.followed().map((x) => x.wallet)); this.pausedSince = null;
+      if (Object.keys(this.e.st.copy.cursors || {}).length) this.act('resume', 'Riparto: da adesso copio solo le operazioni nuove dei trader; quelle fatte mentre ero in pausa o spento sono troppo vecchie per copiarle');
+    }
     const fl = this.followed(); if (!fl.length) return 1000;
     const plan = this.pollPlan(now);
     const retry = this.retryAt || {};
@@ -367,12 +406,12 @@ class Copy {
       f = best; this.lastPeriodic = now;
     }
     this.lastPollAt[f.wallet] = now; this.polling = true;
-    const r429 = this.rpc.r429 || 0; let ok = true; let seen = 0; const covered = this.wsCovers(f.wallet, now);
+    const r429 = this.rpc.r429hi != null ? this.rpc.r429hi : (this.rpc.r429 || 0); let ok = true; let seen = 0; const covered = this.wsCovers(f.wallet, now);
     try { seen = (await this._pollWallet(f, now)) || 0; this.lastCheck = Date.now(); }
     catch (err) { ok = false; this.e.log('COPY', `${shortAddr(f.wallet)}: ${String(err.message || err).slice(0, 100)}`, 'warn'); }
     finally { this.polling = false; }
     // 429 o errore: rallentiamo; 20 controlli puliti di fila: torniamo verso il ritmo normale
-    if (!ok || (this.rpc.r429 || 0) > r429) { this.pollMult = Math.min(8, (this.pollMult || 1) * 2); this.pollClean = 0; }
+    if (!ok || (this.rpc.r429hi != null ? this.rpc.r429hi : (this.rpc.r429 || 0)) > r429) { this.pollMult = Math.min(4, (this.pollMult || 1) * 2); this.pollClean = 0; }
     else if ((this.pollMult || 1) > 1 && ++this.pollClean >= 20) { this.pollMult = Math.max(1, this.pollMult / 2); this.pollClean = 0; }
     // websocket «coperto» ma la transazione l'ha trovata il controllo periodico, senza avviso negli ultimi 90 s: è un buco
     if (seen && !urgent && covered && !(now - ((this.wsNotifAt || {})[f.wallet] || 0) < 90000)) this._wsMissed(f.wallet, now);
@@ -589,6 +628,15 @@ class Copy {
   // Nuove transazioni del wallet dopo il cursore (getSignaturesForAddress con «until»): una chiamata leggera per giro.
   async _pollWallet(f, now) {
     const cur = this.e.st.copy.cursors;
+    // dopo una pausa o un riavvio non leggiamo lo storico accumulato (ore di operazioni vecchie, tutte troppo tarde da copiare):
+    // ripartiamo dall'ultima firma di adesso. Eccezione: se abbiamo copie aperte di questo trader leggiamo le sue firme
+    // (fino a 50) per non perdere una sua vendita, ma senza scrivere nel diario le operazioni vecchie.
+    let rebased = false;
+    if (this.rebase && this.rebase.has(f.wallet)) {
+      this.rebase.delete(f.wallet);
+      const open = this.e.book.positions.some((p) => p.copy && p.copy.wallet === f.wallet);
+      if (!open && cur[f.wallet]) { delete cur[f.wallet]; rebased = true; }
+    }
     const before = cur[f.wallet] || null;
     let sigs;
     try { sigs = await this.frpc.signatures(f.wallet, before ? { limit: 50, until: before } : { limit: 1 }); this._src('rpc', true); }
@@ -596,28 +644,45 @@ class Copy {
     this._tset(f.wallet, { lastCheck: Date.now() });
     if (!sigs || !sigs.length) return 0;
     // la prima volta salva solo il cursore, senza copiare lo storico (evitiamo di inseguire trade già chiusi)
-    if (!before) { cur[f.wallet] = sigs[0].signature; this.act('watch', `Inizio a osservare ${this.uname(f)}: da ora copio i suoi nuovi acquisti se passano i controlli`, { wallet: f.wallet }); this.e.save(); return 0; }
+    if (!before) {
+      cur[f.wallet] = sigs[0].signature; this._seen(f.wallet, sigs[0].signature);
+      const st = this.e.st.copy.tstate && this.e.st.copy.tstate[f.wallet];
+      if (!rebased && (!st || !st.watchedAt)) { this._tset(f.wallet, { watchedAt: Date.now() }); this.act('watch', `Inizio a osservare ${this.uname(f)}: da ora copio i suoi nuovi acquisti se passano i controlli`, { wallet: f.wallet }); }
+      this.e.save(); return 0;
+    }
     // dalla più vecchia alla più nuova; il cursore avanza solo sulle firme già lette, così una transazione appena confermata
     // ma non ancora leggibile (getTransaction → null) viene riletta al giro successivo invece di andare persa
     const list = sigs.slice().reverse();
-    let mine = 0;
+    const r = this.rules(); const staleMs = (Math.max(120, r.maxLagSec || 120) + 60) * 1000; // oltre: troppo vecchia per copiarla
+    const held = (mint) => this.e.book.positions.some((p) => p.copy && p.copy.wallet === f.wallet && p.mint === mint);
+    let mine = 0; let stale = 0; let oldest = null;
     for (const s of list) {
-      if (s.err) { cur[f.wallet] = s.signature; continue; }
+      if (s.err || this._seen(f.wallet, s.signature, true)) { cur[f.wallet] = s.signature; continue; } // fallita o già letta (es. cursore su un blocco poi scartato)
+      const age = s.blockTime ? Date.now() - s.blockTime * 1000 : 0;
+      // firma vecchia e nessuna copia aperta di questo trader: non serve nemmeno leggerla (risparmiamo RPC)
+      if (age > staleMs && !this.e.book.positions.some((p) => p.copy && p.copy.wallet === f.wallet)) { cur[f.wallet] = s.signature; this._seen(f.wallet, s.signature); stale++; oldest = oldest || s.blockTime * 1000; continue; }
       let tx; try { tx = await this.frpc.tx(s.signature); } catch { tx = undefined; }
-      const young = s.blockTime ? Date.now() - s.blockTime * 1000 < 60000 : true;
+      const young = s.blockTime ? age < 60000 : true;
       if (!tx && young) { this.retryAt = this.retryAt || {}; this.retryAt[f.wallet] = Date.now() + 1000; break; }
-      cur[f.wallet] = s.signature;
+      cur[f.wallet] = s.signature; this._seen(f.wallet, s.signature);
       if (!tx || !signedBy(tx, f.wallet)) continue; // transazioni che citano soltanto il wallet: non sono sue operazioni
       mine++;
       const at = s.blockTime ? s.blockTime * 1000 : Date.now();
       this._tset(f.wallet, { lastTxAt: at });
       const sw = parseSwap(tx, f.wallet);
+      // operazione vecchia (pausa, riavvio, RPC in ritardo): si gestisce solo la vendita di un token che abbiamo copiato
+      if (age > staleMs) {
+        if (sw && sw.side === 'SELL' && held(sw.mint)) { this.act('seen-sell', `${this.uname(f)} ha venduto il token ${shortAddr(sw.mint)} (${Math.round(age / 60000)} min fa): vendo anche io`, { wallet: f.wallet, mint: sw.mint, sig: s.signature }); await this._onLeaderSell(f, sw, now); }
+        else { stale++; oldest = oldest || at; }
+        continue;
+      }
+      if (sw && sw.side === 'BUY') sw.curvePostSol = curvePostSol(tx, sw.mint);
       if (!sw) { this.act('notswap', `${this.uname(f)} ha fatto un'operazione che non è una compravendita di token (per esempio un trasferimento): niente da copiare`, { wallet: f.wallet, sig: s.signature }); continue; }
       this._tset(f.wallet, { lastSwapAt: sw.t || at, lastSide: sw.side });
       if (sw.side === 'SELL') {
-        const held = this.e.book.positions.some((p) => p.copy && p.copy.wallet === f.wallet && p.mint === sw.mint);
+        const isHeld = held(sw.mint);
         const pct = Math.round((sw.sellPct != null ? sw.sellPct : 1) * 100);
-        this.act('seen-sell', `${this.uname(f)} ha venduto ${pct >= 90 ? 'tutto' : `il ${pct}%`} del token ${shortAddr(sw.mint)}${held ? (this.rules().exitWhenLeaderExits ? ': vendo anche io la stessa parte' : '') : ' che non avevo copiato: niente da fare'}`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
+        this.act(isHeld ? 'leader-sell' : 'seen-sell', `${this.uname(f)} ha venduto ${pct >= 90 ? 'tutto' : `il ${pct}%`} del token ${shortAddr(sw.mint)}${isHeld ? (this.rules().exitWhenLeaderExits ? ': vendo anche io la stessa parte' : '') : ' che non avevo copiato: niente da fare'}`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
         await this._onLeaderSell(f, sw, now);
       } else if (sw.side === 'BUY') {
         sw.seenAt = Date.now(); if (sw.t) this._lat('seen', (sw.seenAt - sw.t) / 1000);
@@ -626,6 +691,7 @@ class Copy {
         await this._onLeaderBuy(f, sw, Date.now());
       }
     }
+    if (stale) this.act('stale', `${this.uname(f)}: ho saltato ${stale} ${stale === 1 ? 'operazione vecchia' : 'operazioni vecchie'} (fino a ${Math.max(1, Math.round((Date.now() - oldest) / 60000))} min fa, ero in pausa o in ritardo): troppo tarde per copiarle, riparto dalle nuove`, { wallet: f.wallet, n: stale });
     if (mine) this.lastQuietAt = 0;
     this.e.save();
     return mine;
@@ -721,7 +787,12 @@ class Copy {
     // inseguimento: prezzo attuale vs ingresso del trader (in $)
     const solUsd = e.market && e.market.usd ? e.market.usd(SOL) : null;
     const leaderUsd = sw.qty > 0 ? (((sw.solSpent || 0) * (solUsd || 0)) + (sw.usdSpent || 0)) / sw.qty : null;
-    const chase = leaderUsd && mk.priceUsd ? (mk.priceUsd / leaderUsd - 1) * 100 : null;
+    // riferimento per l'inseguimento: sulla curva Pump.fun il prezzo SUBITO DOPO il suo acquisto (il migliore che chiunque dopo
+    // di lui poteva avere), non il suo prezzo medio: altrimenti il rincaro causato dal suo stesso acquisto (un acquisto da 4 SOL
+    // a inizio curva alza il prezzo del ~13%) sembrava già «inseguimento» anche se dopo di lui il prezzo non si era mosso
+    const postUsd = mk.venue === 'curve' && sw.curvePostSol && solUsd ? (sw.curvePostSol ** 2 / Curve.CURVE_K) * solUsd : null;
+    const refUsd = postUsd && leaderUsd && postUsd >= leaderUsd * 0.98 ? postUsd : leaderUsd;
+    const chase = refUsd && mk.priceUsd ? (mk.priceUsd / refUsd - 1) * 100 : null;
     if (chase != null && chase > r.maxChasePct) return this.skip(f, sw, `prezzo già +${chase.toFixed(0)}% sopra l'ingresso del trader (max ${r.maxChasePct}%)`, { symbol: sym });
 
     const bad = S.copyHoneypotRules(sf);
@@ -813,7 +884,7 @@ class Copy {
     this.wsNextId = () => id++;
     const hb = new Set();
     sock.onopen = () => {
-      this.wsTry = 0; this.wsAlive = Date.now(); this.wsOpens = (this.wsOpens || 0) + 1; this.wsMissSinceOpen = 0; this.wsMissAt = {};
+      this.wsTry = 0; this.wsAlive = Date.now(); this.wsOpens = (this.wsOpens || 0) + 1; this.wsMissSinceOpen = 0; this.wsMissAt = this.wsMissAt || {};
       this.sources.ws = { ...this.sources.ws, ok: true, lastOk: Date.now(), lastErr: null, url: url.replace(/^wss:\/\//, ''), reconnects: Math.max(0, this.wsOpens - 1) };
       this.wsSync();
       clearInterval(this.wsHb);

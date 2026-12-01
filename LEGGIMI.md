@@ -352,3 +352,11 @@ Il bot può mandarti una notifica quando **copia un trade** (es. «Copiato gar0u
 Se avevi risposto «Non consentire»: Impostazioni dell'iPhone → Notifiche → GrokBot → Consenti notifiche. Toccando una notifica si apre l'app.
 
 Sicurezza: le chiavi VAPID sono generate dal server alla prima accensione e stanno solo nell'archivio cifrato della cartella dati (`push.json`, mai in git). Iscrizione, preferenze e prova richiedono la sessione con PIN e il token CSRF come gli altri comandi; si accettano solo indirizzi dei servizi push ufficiali (Apple, Google, Mozilla, Microsoft), massimo 10 dispositivi, quelli scaduti si cancellano da soli.
+
+## 9l. Correzioni del 1/12/2026 (dalla cache v42)
+
+- **Dopo una pausa o un riavvio** il bot riparte dalle firme di adesso: le operazioni fatte dai trader mentre era fermo (anche ore) non vengono più lette una per una né scritte nel diario come «troppo tardi». Unica eccezione: se c'è una copia aperta di quel trader, leggiamo le sue ultime firme solo per non perdere una sua vendita.
+- **Rete di sicurezza ogni 8 s** anche per i wallet coperti dal websocket (prima 15 s, e con il rallentamento per i 429 fino a 2 minuti); il rallentamento ora arriva al massimo a 4× e conta solo i 429 del controllo wallet, non quelli del calcolo punteggi.
+- **Diario più pulito:** operazioni non-swap, vendite di token che non abbiamo copiato e operazioni vecchie saltate si accorpano in una riga con il conteggio («ha fatto 12 operazioni…», «ha venduto in 5 volte il token…»).
+- **Inseguimento sulla curva Pump.fun:** il +15% si misura rispetto al prezzo subito DOPO l'acquisto del trader (letto dal saldo della curva nella sua transazione), non rispetto al suo prezzo medio. Prima un acquisto grosso a inizio curva (es. 4 SOL: +12% causato da lui stesso) sembrava già inseguimento.
+- Nota: molte «transazioni» che si vedono su un wallet nell'esploratore non sono sue (spam, piccoli invii che lo citano): il bot considera solo quelle **firmate dal trader**.

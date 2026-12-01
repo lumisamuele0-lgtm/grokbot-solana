@@ -901,7 +901,7 @@
     $('#whyAct').innerHTML = w.action === 'start' ? '<button class="btn pri sm" data-a="toggle" type="button">▶ Avvia</button>' : w.action === 'rearm' ? '<button class="btn sm" data-a="rearm" type="button">Riarma il bot</button>' : '';
   }
   // ---- «Cosa sta facendo adesso»
-  const NOW_IC = { 'seen-buy': ['👀', 'info'], 'seen-sell': ['👀', 'info'], notswap: ['·', 'mute'], copy: ['✅', 'good'], skip: ['⏭️', 'warn'], tp: ['💰', 'good'], stop: ['🛑', 'bad'], 'leader-exit': ['↩️', 'info'], close: ['🏁', 'info'], replace: ['🔁', 'info'], drop: ['🚫', 'warn'], quiet: ['⏳', 'mute'], start: ['▶️', 'good'], pause: ['⏸️', 'warn'], kill: ['⛔', 'bad'], watch: ['👁️', 'info'] };
+  const NOW_IC = { stale: ['⏩', 'mute'], resume: ['▶️', 'info'], 'leader-sell': ['↩️', 'info'], 'seen-buy': ['👀', 'info'], 'seen-sell': ['👀', 'info'], notswap: ['·', 'mute'], copy: ['✅', 'good'], skip: ['⏭️', 'warn'], tp: ['💰', 'good'], stop: ['🛑', 'bad'], 'leader-exit': ['↩️', 'info'], close: ['🏁', 'info'], replace: ['🔁', 'info'], drop: ['🚫', 'warn'], quiet: ['⏳', 'mute'], start: ['▶️', 'good'], pause: ['⏸️', 'warn'], kill: ['⛔', 'bad'], watch: ['👁️', 'info'] };
   const romeT = (t) => new Date(t).toLocaleTimeString('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit' });
   const agoT = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s} s fa` : s < 3600 ? `${Math.round(s / 60)} min fa` : s < 86400 ? `${Math.round(s / 3600)} h fa` : `${Math.round(s / 86400)} g fa`; };
   let nowAv = null;

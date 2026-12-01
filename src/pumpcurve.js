@@ -10,6 +10,8 @@ const PUMP_PROGRAM = new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P'
 const TOKEN_DECIMALS = 6; // tutti i token Pump.fun
 const FEE = 0.0125; // commissione Pump.fun sulla curva: 0,95% protocollo + 0,30% creatore (arrotondato per eccesso: simulazione prudente)
 const pdaCache = new Map();
+// curva standard: k = riserva SOL virtuale × riserva token virtuale = 30 SOL × 1 073 000 000 token (costante per tutta la curva)
+const CURVE_K = 30 * 1073000000;
 
 function curvePda(mint) {
   if (pdaCache.has(mint)) return pdaCache.get(mint);
@@ -59,4 +61,4 @@ async function curveAgeMin(rpc, mint, now = Date.now(), maxPages = 3) {
   return oldest && oldest.blockTime ? { atLeast: (now - oldest.blockTime * 1000) / 60000 } : null;
 }
 
-module.exports = { PUMP_PROGRAM: PUMP_PROGRAM.toBase58(), FEE, curvePda, decodeCurve, readCurve, curveBuyQuote, curveSellQuote, curveAgeMin };
+module.exports = { PUMP_PROGRAM: PUMP_PROGRAM.toBase58(), FEE, CURVE_K, curvePda, decodeCurve, readCurve, curveBuyQuote, curveSellQuote, curveAgeMin };

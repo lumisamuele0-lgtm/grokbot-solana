@@ -65,7 +65,7 @@ test('cursore: una transazione appena confermata ma non ancora leggibile non va 
   assert.strictEqual(e.st.copy.cursors[W], 's2'); assert.deepStrictEqual(seen, ['s1', 's2', 's2']);
 });
 
-test('lavoratore: ogni 3 s i wallet non coperti dal websocket, ogni 15 s quelli coperti; chiamate distribuite; 429 → rallenta', async () => {
+test('lavoratore: ogni 3 s i wallet non coperti dal websocket, ogni 8 s quelli coperti; chiamate distribuite; 429 → rallenta', async () => {
   const e = mk(); e.copy.follow(W2); e.copy.whyIdle = () => ({ level: 'ok' });
   const polled = []; e.copy._pollWallet = async (f) => { polled.push(f.wallet); return 0; };
   e.copy.pollMult = 1; e.copy.lastPollAt = {}; e.copy.urgent = new Set(); e.copy.rpc.r429 = 0;
@@ -77,12 +77,12 @@ test('lavoratore: ogni 3 s i wallet non coperti dal websocket, ogni 15 s quelli 
   e.copy.ws = { readyState: 1 }; e.copy.wsSubs = new Map([[W, 7]]); e.copy.wsAlive = Date.now();
   polled.length = 0;
   for (let i = 0; i < 40; i++) { e.copy.wsAlive = Date.now(); await e.copy._pollStep(t); t += 250; }
-  assert.ok(polled.filter((w) => w === W).length <= 1, 'coperto dal websocket: rete di sicurezza lenta');
+  assert.ok(polled.filter((w) => w === W).length <= 2, 'coperto dal websocket: rete di sicurezza ogni 8 s');
   assert.ok(polled.filter((w) => w === W2).length >= 3);
   // avviso del websocket: controllo immediato
   polled.length = 0; e.copy.urgent.add(W); await e.copy._pollStep(t); assert.deepStrictEqual(polled, [W]);
   // 429: l'intervallo raddoppia
-  e.copy._pollWallet = async () => { e.copy.rpc.r429++; return 0; };
+  e.copy._pollWallet = async () => { e.copy.rpc.r429hi++; return 0; };
   e.copy.urgent.add(W2); await e.copy._pollStep(t); assert.strictEqual(e.copy.pollMult, 2);
   assert.strictEqual(e.copy.pollPlan(Date.now()).fastMs, 6000);
   // bot in pausa: nessuna chiamata
