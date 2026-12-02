@@ -807,7 +807,7 @@ class Engine extends EventEmitter {
       b.cooldown[p.bot ? `${p.bot}:${p.mint}:LONG` : p.mint] = Date.now() + cfg.cooldownMin * 60000;
       const nParts = (p.partials || []).length;
       const tr = { id: p.id, symbol: p.symbol, mint: p.mint, openedAt: p.openedAt, closedAt: Date.now(), costBase: origCost, outBase: valueBase + (p.partOut || 0), pnl: totalPnl, pnlPct: (totalPnl / origCost) * 100,
-        fees: (p.origFees != null ? p.origFees : p.feesBase) + (p.partFees || 0) + feeBase, reason: nParts ? `${reason} · ${nParts} ${nParts === 1 ? 'presa parziale' : 'prese parziali'}` : reason, partials: p.partials || [],
+        fees: (p.origFees != null ? p.origFees : p.feesBase) + (p.partFees || 0) + feeBase, reason: nParts ? `${reason} · ${nParts} ${nParts === 1 ? 'presa parziale' : 'prese parziali'}` : reason, partials: p.partials || [], slPct: p.slPct, tpPct: p.tpPct,
         sigOpen: p.sigOpen, sigClose: sig, mode: cfg.mode, estimated, feat: p.feat || [], side: 'LONG', lev: 1, entryPrice: p.entryPrice, exitPrice: this.priceBase(p.mint) || p.entryPrice, ...this.postFields(p), strat: p.edge ? 'trend' : null, votes: p.votes || null, consensus: p.consensus != null ? p.consensus : null, bot: p.bot || null, brainVer: p.brainVer != null ? p.brainVer : null };
       tr.copy = p.copy || null;
       b.trades.unshift(tr); if (b.trades.length > 500) b.trades.pop();
@@ -1230,7 +1230,8 @@ class Engine extends EventEmitter {
     const pnlBox = {
       total: eq - b.startEquity, realized: b.realizedPnl, unrealized: unrealizedPnl, day: b.dayKey === today ? eq - b.dayStartEquity : unrealizedPnl,
       dayWins: todayTr.filter((x) => x.pnl >= 0).length, dayLosses: todayTr.filter((x) => x.pnl < 0).length, grossWin, grossLoss,
-      best: best ? { symbol: best.symbol, pnl: best.pnl } : null, worst: worst ? { symbol: worst.symbol, pnl: worst.pnl } : null,
+      best: best && best.pnl > 0 ? { symbol: best.symbol, pnl: best.pnl, pnlPct: best.pnlPct, closedAt: best.closedAt, trader: best.copy ? (best.copy.username || null) : null, mint: best.mint } : null,
+      winStreak: (() => { let n = 0; for (const x of b.trades) { if (x.pnl >= 0) n++; else break; } return n; })(), worst: worst ? { symbol: worst.symbol, pnl: worst.pnl } : null,
       baseUsd, solUsd: this.market.usd(SOL),
     };
     return {

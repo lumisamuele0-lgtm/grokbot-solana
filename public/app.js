@@ -88,7 +88,7 @@
     es = new EventSource('/api/events');
     es.addEventListener('snap', (m) => { S = JSON.parse(m.data); render(S); if (sheetRefresh) sheetRefresh(); });
     es.addEventListener('ev', (m) => onEv(JSON.parse(m.data)));
-    es.onerror = () => { $('#live').classList.add('off'); $('#live').lastChild.textContent = 'OFFLINE'; fetch('/api/auth/status').then((r) => r.json()).then((st) => { if (!st.loggedIn) showLogin(st); }).catch(() => {}); };
+    es.onerror = () => { $('#statusPill').dataset.off = '1'; if (S) renderGB(S); fetch('/api/auth/status').then((r) => r.json()).then((st) => { if (!st.loggedIn) showLogin(st); }).catch(() => {}); };
   }
 
   // ---------- setup: capitale di partenza
@@ -748,7 +748,6 @@
     const c = copyOf(s); const d = c.dash || {};
     const fmt = baseFmt(s);
     tween('bal', $('#bal'), s.equity, fmt);
-    if ($('#eqEur')) $('#eqEur').textContent = (s.mode === 'REAL' ? 'Capitale reale · ' : 'Saldo simulato · ') + (eurNote(s) || s.base);
     const day = (s.pnlBox && s.pnlBox.day) != null ? s.pnlBox.day : d.pnlToday;
     const tot = (s.pnlBox && s.pnlBox.total) != null ? s.pnlBox.total : (s.pnl);
     const pct = s.startEquity > 0 ? (tot / s.startEquity) * 100 : 0;
@@ -991,15 +990,229 @@
     finally { pushBusy = false; b.disabled = false; pushRefresh().catch(() => {}); }
   });
 
+  // ---------- DASHBOARD «Grok Bot» (Home): saldo, vincita migliore, win rate, schede copie, grafico a candele, andamento saldo, registro
+  // Tutti i numeri arrivano dallo stato del bot (posizioni, operazioni chiuse, curva del saldo, motivi di salto): niente dati inventati.
+  const gbSel = { key: null }; const gbCandles = {}; let gbLastCandleAt = 0;
+  const hue = (str) => { let h = 0; for (const ch of String(str || '?')) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
+  const pxF = (v) => { if (v == null || !isFinite(v) || v <= 0) return '—'; const d = v >= 1 ? 4 : Math.min(12, Math.max(4, Math.ceil(-Math.log10(v)) + 3)); return nf(v, d); };
+  const heldTxt = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h ' + (m % 60 ? (m % 60) + 'm' : '').trim() : Math.floor(m / 1440) + 'g ' + Math.floor((m % 1440) / 60) + 'h'; };
+  const pctSg = (x, d = 0) => (x == null || !isFinite(x) ? '—' : (x >= 0 ? '+' : '−') + nf(Math.abs(x), d) + '%');
+  const hmR = (t) => new Date(t).toLocaleTimeString('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit' });
+  const gbAmt = (s, v) => (s.base === 'SOL' ? '◎' + nf(v, 4) : nf(v, 2) + ' $');
+  const gbSigned = (s, v) => (v >= 0 ? '+' : '−') + gbAmt(s, Math.abs(v));
+  const shortReason = (r, n = 46) => { r = String(r || '').replace(/^Il trader /, 'trader ').replace(/\s+/g, ' ').trim(); return r.length > n ? r.slice(0, n - 1) + '…' : r; };
+
+  // elenco delle schede: copie aperte + ultime chiuse
+  function gbItems(s) {
+    const out = [];
+    for (const p of s.positions || []) out.push({ key: 'p' + p.id, open: true, sym: p.symbol, mint: p.mint, pct: p.pnlPct, p });
+    for (const t of s.trades || []) { if (out.length >= 6) break; if (t.perp) continue; out.push({ key: 't' + t.id, open: false, sym: t.symbol, mint: t.mint, pct: t.pnlPct, t }); }
+    return out;
+  }
+  function gbRenderTabs(s, items, sel) {
+    const el = $('#gTabs'); if (!el) return;
+    el.innerHTML = items.length ? items.map((it) => `<button type="button" role="tab" class="g-tab${it === sel ? ' on' : ''}${it.open ? '' : ' closed'}" data-gk="${esc(it.key)}" aria-selected="${it === sel}"><i class="g-av" style="--h:${hue(it.sym)}">${esc((it.sym || '?').slice(0, 1).toUpperCase())}</i><b>$${esc(it.sym)}</b><span class="${it.pct >= 0 ? 'mint' : 'red'}">${pctSg(it.pct, 1)}</span></button>`).join('') : '<span class="g-s mu">Nessuna copia ancora: compare qui appena un trader seguito compra e il token passa i filtri.</span>';
+  }
+  document.addEventListener('click', (e) => { const b = e.target.closest('[data-gk]'); if (!b) return; gbSel.key = b.dataset.gk; gbLastCandleAt = 0; if (S) renderGB(S); });
+
+  function gbPair(s, it) {
+    const el = $('#gPair'); if (!el) return;
+    if (!it) { setH(el, '<span class="g-s mu">Nessuna copia selezionata</span>'); return; }
+    const price = it.open ? it.p.price : it.t.exitPrice; const pct = it.pct;
+    setH(el, `<i class="g-av" style="--h:${hue(it.sym)}">${esc((it.sym || '?').slice(0, 1).toUpperCase())}</i><b>$${esc(it.sym)} / ${esc(s.base)}</b><span class="g-px mono">${pxF(price)}</span><span class="gchip ${pct >= 0 ? 'up' : 'down'}">${pctSg(pct, 1)}</span>${it.open ? '' : '<span class="g-s mu">chiusa</span>'}`);
+  }
+  function gbPos(s, it) {
+    const el = $('#gPos'); if (!el) return;
+    if (!it) { setH(el, '<div class="g-ph"><span class="g-k">POSIZIONE</span></div><div class="g-s mu">—</div>'); return; }
+    const bu = s.baseUsd; const usd = (v) => (bu ? v * bu : null);
+    let rows, pnl, badge;
+    if (it.open) {
+      const p = it.p; pnl = p.pnl; badge = '<span class="g-b open">APERTA</span>';
+      const trader = p.copy ? (p.copy.username || short(p.copy.wallet)) : '—';
+      const stopTxt = p.stopKind === 'stop' ? pctSg(-Math.abs(p.slPct), 0) : `${pctSg(p.stopPct, 0)} · ${p.stopKind}`;
+      rows = [['trader', esc(trader)], ['ingresso', pxF(p.entryPrice)], ['taglia', gbAmt(s, p.costBase)], ['take profit', pctSg(p.tpPct, 0)], [`<span title="${esc(p.nextLabel)}">obiettivo</span>`, pctSg(p.nextPct, 0)], ['stop loss', `<span class="red">${stopTxt}</span>`], ['tenuta', heldTxt(s.t - p.openedAt)]];
+    } else {
+      const t = it.t; pnl = t.pnl; badge = '<span class="g-b done">CHIUSA</span>';
+      const trader = t.copy ? (t.copy.username || short(t.copy.wallet)) : '—';
+      rows = [['trader', esc(trader)], ['ingresso', pxF(t.entryPrice)], ['uscita', pxF(t.exitPrice)], ['taglia', gbAmt(s, t.costBase)], ['motivo', esc(shortReason(t.reason, 34))], ['tenuta', heldTxt((t.closedAt || 0) - (t.openedAt || 0))]];
+    }
+    const big = usd(pnl) != null ? fUsd(usd(pnl)) : gbSigned(s, pnl);
+    setH(el, `<div class="g-ph"><span class="g-k">POSIZIONE</span>${badge}</div><div class="g-kv">${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div><div class="g-pnl"><span class="g-s mu">P&amp;L</span><b class="${pnl >= 0 ? 'mint' : 'red'}">${big}</b>${usd(pnl) != null ? `<span class="g-s ${pnl >= 0 ? 'mint' : 'red'}">${gbSigned(s, pnl)}</span>` : ''}</div>`);
+  }
+
+  // candele (1 minuto dal motore, accorpate a 5 o 15 minuti se sono tante)
+  async function gbLoadCandles(it) {
+    if (!it || !it.mint) return;
+    const c = gbCandles[it.mint]; const now = Date.now();
+    if (c && now - c.at < (it.open ? 20000 : 120000)) return;
+    gbCandles[it.mint] = { at: now, data: c ? c.data : [] };
+    try { const d = await api('/api/candles?mint=' + encodeURIComponent(it.mint)); gbCandles[it.mint] = { at: Date.now(), data: Array.isArray(d) ? d : [] }; if (S) gbDrawCandles(S, gbSelected(S)); } catch { /* resta quello che c'è */ }
+  }
+  function gbAgg(arr, tf) {
+    if (tf <= 1) return arr.slice();
+    const out = []; const ms = tf * 60000;
+    for (const k of arr) { const t = Math.floor(k.t / ms) * ms; const l = out[out.length - 1]; if (l && l.t === t) { l.h = Math.max(l.h, k.h); l.l = Math.min(l.l, k.l); l.c = k.c; } else out.push({ t, o: k.o, h: k.h, l: k.l, c: k.c }); }
+    return out;
+  }
+  function gbSetup(cv, minH) {
+    const r = cv.getBoundingClientRect(); const dpr = Math.min(2.5, devicePixelRatio || 1);
+    const W = Math.round(r.width), H = Math.round(r.height || minH); if (W < 20) return null;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H); return { x, W, H };
+  }
+  const tag = (x, txt, px, py, fg, bg, align = 'left') => { x.font = '700 10px ui-monospace,SFMono-Regular,Menlo,monospace'; const w = x.measureText(txt).width + 10; const X = align === 'right' ? px - w : px; x.fillStyle = bg; x.beginPath(); (x.roundRect || x.rect).call(x, X, py - 8, w, 16, 5); x.fill(); x.fillStyle = fg; x.textBaseline = 'middle'; x.fillText(txt, X + 5, py + 0.5); return w; };
+  function gbDrawCandles(s, it) {
+    const cv = $('#candle'); if (!cv || cv.offsetParent === null) return;
+    const g = gbSetup(cv, 260); if (!g) return; const { x, W, H } = g;
+    const emp = $('#candleEmpty'); const tfEl = $('#chTf');
+    if (!it) { emp.textContent = 'Nessuna copia da mostrare'; emp.classList.remove('hidden'); tfEl.textContent = ''; return; }
+    const bu = s.baseUsd || 1; const now = s.t || Date.now();
+    const raw = ((gbCandles[it.mint] || {}).data || []).map((k) => ({ t: k.t, o: k.o / bu, h: k.h / bu, l: k.l / bu, c: k.c / bu }));
+    const opened = it.open ? it.p.openedAt : it.t.openedAt; const closedAt = it.open ? null : it.t.closedAt;
+    const entry = it.open ? it.p.entryPrice : it.t.entryPrice; const last = it.open ? it.p.price : it.t.exitPrice;
+    const t1 = (closedAt || now) + 6 * 60000; const t0 = Math.min(opened - 12 * 60000, t1 - 40 * 60000);
+    let sub = raw.filter((k) => k.t >= t0 && k.t <= t1); if (sub.length < 8) sub = raw.slice(-40).filter((k) => !closedAt || k.t <= t1 + 3600000);
+    emp.classList.toggle('hidden', sub.length > 0);
+    if (!sub.length) { emp.textContent = 'Nessuna candela disponibile per questo token (il prezzo non è più seguito dal bot)'; tfEl.textContent = ''; return; }
+    const tf = sub.length > 300 ? 15 : sub.length > 70 ? 5 : 1; const cs = gbAgg(sub, tf).slice(-70);
+    tfEl.textContent = `candele ${tf}m · Solana`;
+    const stop = it.open ? it.p.stop : null; const tp = it.open ? it.p.next : null;
+    let lo = Math.min(...cs.map((k) => k.l), entry || Infinity, stop || Infinity, last || Infinity); let hi = Math.max(...cs.map((k) => k.h), entry || 0, last || 0);
+    const span0 = Math.max(hi - lo, hi * 0.02); let tpIn = false;
+    if (tp && tp <= hi + span0 * 1.2) { hi = Math.max(hi, tp); tpIn = true; }
+    const pad = (hi - lo) * 0.08 || hi * 0.02; lo -= pad; hi += pad;
+    const L = 8, R = 74, T = 14, B = 22; const pw = W - L - R, ph = H - T - B;
+    const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * ph; const n = cs.length; const step = pw / n; const X = (i) => L + step * (i + 0.5);
+    // griglia e asse prezzi
+    x.font = '10px ui-monospace,SFMono-Regular,Menlo,monospace'; x.textBaseline = 'middle'; x.strokeStyle = 'rgba(190,160,255,.08)'; x.lineWidth = 1; x.fillStyle = 'rgba(200,185,235,.5)';
+    for (let i = 0; i < 5; i++) { const v = lo + ((hi - lo) * i) / 4; const y = Math.round(Y(v)) + 0.5; x.beginPath(); x.moveTo(L, y); x.lineTo(L + pw, y); x.stroke(); x.fillText(pxF(v), L + pw + 6, y); }
+    // zona tra ingresso e prezzo attuale
+    const bi = cs.findIndex((k, i) => opened >= k.t && (i === n - 1 || opened < cs[i + 1].t)); const bx = bi >= 0 ? X(bi) : L;
+    if (entry && last) { const up = last >= entry; x.fillStyle = up ? 'rgba(20,241,149,.10)' : 'rgba(255,92,114,.10)'; x.fillRect(bx, Math.min(Y(entry), Y(last)), L + pw - bx, Math.abs(Y(last) - Y(entry)) || 1); }
+    // candele
+    for (let i = 0; i < n; i++) { const k = cs[i]; const up = k.c >= k.o; const col = up ? '#14F195' : '#ff5c72'; const cx = X(i); const bw = Math.max(2, Math.min(14, step * 0.62));
+      x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath(); x.moveTo(cx, Y(k.h)); x.lineTo(cx, Y(k.l)); x.stroke();
+      x.fillStyle = col; const y1 = Y(Math.max(k.o, k.c)), y2 = Y(Math.min(k.o, k.c)); x.fillRect(cx - bw / 2, y1, bw, Math.max(1.5, y2 - y1)); }
+    // linee ENTRY / stop / obiettivo / prezzo
+    const dash = (v, col, label, bg, side) => { if (!v) return; const y = Math.max(T + 8, Math.min(T + ph - 8, Y(v))); x.setLineDash([5, 4]); x.strokeStyle = col; x.lineWidth = 1; x.beginPath(); x.moveTo(L, y); x.lineTo(L + pw, y); x.stroke(); x.setLineDash([]); if (label) tag(x, label, side === 'l' ? L + 2 : L + pw - 4, y, col === '#fff' ? '#1a0f2e' : '#0b0616', bg, side === 'l' ? 'left' : 'right'); };
+    if (entry) dash(entry, '#e9e3f7', 'ENTRY', '#e9e3f7', 'l');
+    if (stop) dash(stop, '#ff5c72', `SL ${pctSg(it.p.stopPct, 0)}`, '#ff8da0', 'r');
+    if (tp) { if (tpIn) dash(tp, '#14F195', `TP ${pctSg(it.p.nextPct, 0)}`, '#5af7bd', 'r'); else { x.fillStyle = '#5af7bd'; tag(x, `▲ TP ${pctSg(it.p.nextPct, 0)}`, L + pw - 4, T + 8, '#0b0616', '#5af7bd', 'right'); } }
+    if (!it.open && last) dash(last, '#ffc65c', 'USCITA', '#ffc65c', 'r');
+    if (last) { const y = Y(last); tag(x, pxF(last), L + pw + 3, y, '#04140d', it.pct >= 0 ? '#14F195' : '#ff7a8c'); }
+    // marcatore BUY
+    if (bi >= 0 && entry) { const cx = X(bi), cy = Math.min(T + ph - 4, Y(cs[bi].l) + 12); x.fillStyle = '#14F195'; x.beginPath(); x.moveTo(cx, cy - 6); x.lineTo(cx - 5, cy + 3); x.lineTo(cx + 5, cy + 3); x.closePath(); x.fill(); x.fillStyle = 'rgba(200,185,235,.7)'; x.font = '700 9px ui-monospace,monospace'; x.textAlign = 'center'; x.fillText('BUY', cx, Math.min(H - B + 4, cy + 12)); x.textAlign = 'left'; }
+    // asse tempo
+    x.fillStyle = 'rgba(200,185,235,.5)'; x.font = '10px ui-monospace,monospace'; x.textBaseline = 'alphabetic'; x.textAlign = 'center';
+    for (const f of [0.1, 0.5, 0.9]) { const i = Math.min(n - 1, Math.floor(n * f)); if (bi >= 0 && Math.abs(X(i) - bx) < 48) continue; x.fillText(hmR(cs[i].t), X(i), H - 6); }
+    if (bi >= 0) { const w = 44; x.fillStyle = 'rgba(233,227,247,.14)'; x.fillRect(bx - w / 2, H - 19, w, 15); x.fillStyle = '#e9e3f7'; x.fillText(hmR(opened), bx, H - 8); }
+    x.textAlign = 'left';
+  }
+
+  // andamento del saldo
+  function gbDrawEq(s) {
+    const cv = $('#eqChart'); if (!cv || cv.offsetParent === null) return;
+    const g = gbSetup(cv, 190); if (!g) return; const { x, W, H } = g;
+    let pts = (s.equityHist || []).map((p) => ({ t: p.t, v: p.v })); const nowT = s.t || Date.now();
+    if (!pts.length || pts[pts.length - 1].t < nowT - 1000) pts.push({ t: nowT, v: s.equity });
+    const span = $('#eqSpan');
+    if (pts.length < 2) { span.textContent = ''; x.fillStyle = 'rgba(200,185,235,.5)'; x.font = '12px ui-monospace,monospace'; x.fillText('Il grafico parte dopo le prime misure del saldo', 14, H / 2); return; }
+    const tA = pts[0].t, tB = pts[pts.length - 1].t; const sm = Math.round((tB - tA) / 60000); span.textContent = sm >= 60 ? `${Math.floor(sm / 60)}h ${sm % 60}m` : `${sm}m`;
+    let lo = Math.min(s.startEquity, ...pts.map((p) => p.v)), hi = Math.max(s.startEquity, ...pts.map((p) => p.v)); if (hi - lo < 1e-9) { lo -= 0.5; hi += 0.5; }
+    const pd = (hi - lo) * 0.14; lo -= pd; hi += pd;
+    const L = 8, R = 62, T = 34, B = 22; const pw = W - L - R, ph = H - T - B; const X = (t) => L + ((t - tA) / (tB - tA || 1)) * pw; const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * ph;
+    x.font = '10px ui-monospace,SFMono-Regular,Menlo,monospace'; x.textBaseline = 'middle'; x.strokeStyle = 'rgba(190,160,255,.07)'; x.fillStyle = 'rgba(200,185,235,.5)';
+    for (let i = 0; i < 4; i++) { const v = lo + ((hi - lo) * i) / 3; const y = Math.round(Y(v)) + 0.5; x.beginPath(); x.moveTo(L, y); x.lineTo(L + pw, y); x.stroke(); x.fillText(s.base === 'SOL' ? nf(v, 3) : nf(v, 0), L + pw + 6, y); }
+    const y0 = Y(s.startEquity); x.setLineDash([3, 4]); x.strokeStyle = 'rgba(233,227,247,.28)'; x.beginPath(); x.moveTo(L, y0); x.lineTo(L + pw, y0); x.stroke(); x.setLineDash([]); x.fillStyle = 'rgba(200,185,235,.55)'; x.fillText('inizio', L + pw + 6, Math.min(H - B - 4, Math.max(T, y0 + 12)));
+    const up = pts[pts.length - 1].v >= s.startEquity; const col = up ? '#14F195' : '#ff5c72';
+    const gr = x.createLinearGradient(0, T, 0, H - B); gr.addColorStop(0, up ? 'rgba(20,241,149,.32)' : 'rgba(255,92,114,.30)'); gr.addColorStop(1, 'rgba(20,241,149,0)');
+    x.beginPath(); pts.forEach((p, i) => (i ? x.lineTo(X(p.t), Y(p.v)) : x.moveTo(X(p.t), Y(p.v)))); x.lineTo(X(tB), H - B); x.lineTo(X(tA), H - B); x.closePath(); x.fillStyle = gr; x.fill();
+    x.beginPath(); pts.forEach((p, i) => (i ? x.lineTo(X(p.t), Y(p.v)) : x.moveTo(X(p.t), Y(p.v)))); x.strokeStyle = col; x.lineWidth = 2; x.lineJoin = 'round'; x.shadowColor = col; x.shadowBlur = 12; x.stroke(); x.shadowBlur = 0;
+    const eqAt = (t) => { let b = pts[0]; for (const p of pts) { if (p.t <= t) b = p; else break; } return b.v; };
+    // operazioni chiuse sulla curva
+    const best = s.pnlBox && s.pnlBox.best; let bestPt = null;
+    for (const t of (s.trades || []).filter((q) => q.closedAt && q.closedAt >= tA && q.closedAt <= tB)) {
+      const cx = X(t.closedAt), cy = Y(eqAt(t.closedAt)); const isBest = best && t.symbol === best.symbol && Math.abs(t.pnl - best.pnl) < 1e-12;
+      if (isBest) bestPt = { cx, cy, t }; x.fillStyle = t.pnl >= 0 ? '#14F195' : '#ff5c72'; x.strokeStyle = '#0b0616'; x.lineWidth = 1.2; x.beginPath(); x.arc(cx, cy, isBest ? 4.5 : 2.8, 0, 6.3); x.fill(); x.stroke();
+    }
+    if (bestPt) { const lab = `$${bestPt.t.symbol} ${pctSg(bestPt.t.pnlPct, 0)}`; x.font = '700 10px ui-monospace,monospace'; const w = x.measureText(lab).width + 14; const bx = Math.min(L + pw - w, Math.max(L, bestPt.cx - w / 2)); const by = Math.max(6, bestPt.cy - 30);
+      x.fillStyle = '#ffc65c'; x.beginPath(); (x.roundRect || x.rect).call(x, bx, by, w, 18, 9); x.fill(); x.fillStyle = '#1a0f05'; x.textBaseline = 'middle'; x.fillText(lab, bx + 7, by + 9.5); x.strokeStyle = '#ffc65c'; x.lineWidth = 1; x.beginPath(); x.moveTo(bestPt.cx, by + 18); x.lineTo(bestPt.cx, bestPt.cy - 5); x.stroke(); }
+    const ly = Y(pts[pts.length - 1].v); x.fillStyle = col; x.shadowColor = col; x.shadowBlur = 10; x.beginPath(); x.arc(X(tB), ly, 3.4, 0, 6.3); x.fill(); x.shadowBlur = 0;
+    tag(x, s.base === 'SOL' ? nf(pts[pts.length - 1].v, 4) : nf(pts[pts.length - 1].v, 2), L + pw + 3, Math.min(H - B - 8, Math.max(T + 8, ly)), '#04140d', col);
+    x.fillStyle = 'rgba(200,185,235,.5)'; x.font = '10px ui-monospace,monospace'; x.textBaseline = 'alphabetic'; x.textAlign = 'center';
+    for (const f of [0.05, 0.5, 0.95]) x.fillText(hmR(tA + (tB - tA) * f), L + pw * f, H - 6); x.textAlign = 'left';
+  }
+
+  // registro in stile codice, generato dalla vera attività del bot
+  function gbLog(s) {
+    const box = $('#gCode'); if (!box) return;
+    const r = (s.copy && s.copy.rules) || {}; const ev = [];
+    const buy = (sym, cost, tpPct, slPct, entry, who, t) => { ev.push({ t, o: 0, h: `<span class="k">buy</span>(<span class="s">"$${esc(sym)}"</span>, ${esc(gbAmt(s, cost))}, tp=${pctSg(tpPct, 0)}, sl=${pctSg(-Math.abs(slPct), 0)})`, n: `<span class="c">  # filled ${pxF(entry)} · ${esc(who || '—')} · ${hmR(t)}</span>` }); };
+    for (const p of s.positions || []) buy(p.symbol, p.costBase, p.tpPct, p.slPct, p.entryPrice, p.copy && (p.copy.username || short(p.copy.wallet)), p.openedAt);
+    for (const t of s.trades || []) {
+      if (t.perp) continue;
+      buy(t.symbol, t.costBase, t.tpPct != null ? t.tpPct : r.tpPct, t.slPct != null ? t.slPct : r.slPct, t.entryPrice, t.copy && (t.copy.username || short(t.copy.wallet)), t.openedAt);
+      for (const q of t.partials || []) ev.push({ t: q.t, o: 1, h: `<span class="k y">sell</span>(<span class="s">"$${esc(t.symbol)}"</span>, ${q.pct}%) <span class="c"># presa parziale ${pctSg(q.change, 0)}</span>`, n: `<span class="${q.pnl >= 0 ? 'g' : 'r'}">  → pnl ${esc(gbSigned(s, q.pnl))}</span>` });
+      const big = s.pnlBox && s.pnlBox.best && t.symbol === s.pnlBox.best.symbol && Math.abs(t.pnl - s.pnlBox.best.pnl) < 1e-12;
+      const win = t.pnl >= 0;
+      ev.push({ t: t.closedAt || t.openedAt, o: 2, big, h: `<span class="k ${win ? 'y' : 'r'}">${win ? 'sell' : 'stop'}</span>(<span class="s">"$${esc(t.symbol)}"</span>) <span class="c"># ${esc(shortReason(t.reason))} ${pctSg(t.pnlPct, 0)}${big ? ' <b class="bigtag">BIG</b>' : ''}</span>`, n: `<span class="${win ? 'g' : 'r'}">  → pnl ${esc(gbSigned(s, t.pnl))} · tenuta ${heldTxt((t.closedAt || 0) - (t.openedAt || 0))}</span>` });
+    }
+    for (const k of (s.copy && s.copy.skips) || []) ev.push({ t: k.t, o: 3, h: `<span class="k">check</span>(<span class="s">"${/^[1-9A-HJ-NP-Za-km-z]{32,}$/.test(k.symbol || '') ? esc(short(k.symbol)) : '$' + esc(k.symbol || '?')}"</span>) <span class="c"># ${esc(k.user || '')} · ${hmR(k.t)}</span>`, n: `<span class="m">  → skip: ${esc(shortReason(k.reason, 70))}</span>` });
+    ev.sort((a, b) => a.t - b.t || a.o - b.o);
+    const keep = ev.slice(-44); const base = ev.length - keep.length; let ln = base * 2;
+    const html = keep.map((e) => { ln++; const a = `<div class="ln${e.big ? ' big' : ''}"><i>${ln}</i><span>${e.h}</span></div>`; ln++; return a + `<div class="ln${e.big ? ' big' : ''}"><i>${ln}</i><span>${e.n}</span></div>`; }).join('') || '<div class="ln"><i>1</i><span class="c"># nessuna operazione ancora: appena un trader seguito compra, appare qui</span></div>';
+    if (box.dataset.h !== html) { const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30 || !box.dataset.h; box.dataset.h = html; box.innerHTML = html; if (stick) box.scrollTop = box.scrollHeight; }
+    const bd = $('#logBadge'); const run = s.killed ? ['stop', 'err'] : !s.trading ? ['in pausa', 'warn'] : ['running', 'ok']; bd.textContent = run[0]; bd.className = 'g-badge ' + run[1];
+    const sk = (((s.copy || {}).dash || {}).scan || {}).skipped || 0; $('#logCnt').textContent = `${s.wins + s.losses} chiuse · ${sk} saltate`;
+    const lb = $('#logBal'); tween('logBal', lb, s.equity, baseFmt(s)); $('#logLive').classList.toggle('off', !s.live || !s.trading);
+    const lx = $('#logX'); lx.textContent = 'x' + nf(s.roi, 2); lx.className = 'gchip ' + (s.roi >= 1 ? 'up' : 'down');
+  }
+
+  function gbSelected(s) { const items = gbItems(s); return items.find((i) => i.key === gbSel.key) || items[0] || null; }
+  function renderGB(s) {
+    if (!$('#gb')) return;
+    const items = gbItems(s); let sel = items.find((i) => i.key === gbSel.key); if (!sel) { sel = items[0] || null; gbSel.key = sel ? sel.key : null; }
+    const pb = s.pnlBox || {}; const fmt = baseFmt(s);
+    // pillole
+    const dsh = ((s.copy || {}).dash || {}); const sc = dsh.scan || { txs: 0, buys: 0 };
+    $('#scanN').textContent = nf(sc.buys || 0, 0); $('#pScan').title = `${nf(sc.buys || 0, 0)} acquisti dei trader seguiti controllati · ${nf(sc.txs || 0, 0)} transazioni lette`;
+    const st = pb.winStreak || 0; $('#streakN').textContent = st; $('#pStreak').classList.toggle('hot', st > 0);
+    const sp = $('#statusPill'); const off = sp.dataset.off === '1';
+    const sv = off ? ['OFFLINE', 'warn'] : s.killed ? ['STOP', 'bad'] : !s.trading ? ['PAUSA', 'warn'] : !s.live ? ['IN ATTESA', 'warn'] : s.mode === 'REAL' ? ['LIVE · REALE', 'real'] : ['SIM', 'ok'];
+    $('#statusT').textContent = sv[0]; sp.className = 'gpill st ' + sv[1];
+    // saldo
+    const d = s.equity - s.startEquity; const chip = $('#balChip'); chip.textContent = `${gbSigned(s, d)} · x${nf(s.roi, 2)}`; chip.className = 'gchip ' + (d >= 0 ? 'up' : 'down');
+    $('#balFrom').textContent = 'da ' + gbAmt(s, s.startEquity);
+    const eq = [s.baseUsd ? `≈ ${nf(s.equity * s.baseUsd, 2)} $` : null, s.equityEur != null ? `≈ ${eur(s.equityEur)}` : null].filter(Boolean).join(' · ');
+    $('#eqEur').textContent = (s.mode === 'REAL' ? 'REALE · ' : 'SIM · ') + eq;
+    // vincita migliore
+    const b = pb.best; $('#winAmt').textContent = b ? gbSigned(s, b.pnl) : '—';
+    $('#winTok').textContent = b ? `$${b.symbol} ${pctSg(b.pnlPct, 0)}` : 'nessuna vincita ancora';
+    $('#winBy').textContent = b ? `${b.trader ? 'di ' + b.trader + ' · ' : ''}${b.closedAt ? hmR(b.closedAt) : ''}` : '';
+    // win rate
+    const cl = s.wins + s.losses; const wr = s.winRate; $('#wrPct').textContent = wr == null ? '—' : nf(wr, 0) + '%';
+    $('#wrArc').setAttribute('stroke-dasharray', `${wr == null ? 0 : (113.1 * wr) / 100} 113.1`); $('#wrArc').style.opacity = wr ? 1 : 0;
+    $('#wrWL').innerHTML = cl ? `<b class="mint">${s.wins}</b> V · <b class="red">${s.losses}</b> P` : '<span class="mu">nessuna chiusa</span>';
+    gbRenderTabs(s, items, sel); gbPair(s, sel); gbPos(s, sel);
+    gbLoadCandles(sel); gbDrawCandles(s, sel); gbDrawEq(s); gbLog(s);
+  }
+  window.addEventListener('resize', () => { if (S) { gbDrawCandles(S, gbSelected(S)); gbDrawEq(S); } });
+  // orologio (ora italiana) e altezza dell'intestazione fissa
+  (function () {
+    const clk = () => { const e = $('#clockT'); if (e) e.textContent = new Date().toLocaleString('it-IT', { timeZone: 'Europe/Rome', weekday: 'short', hour: '2-digit', minute: '2-digit' }).replace(',', ''); };
+    clk(); setInterval(clk, 15000);
+    const tb = $('#topbar'); const setH2 = () => document.documentElement.style.setProperty('--tbh', tb.offsetHeight + 'px');
+    if (window.ResizeObserver) new ResizeObserver(setH2).observe(tb); window.addEventListener('resize', setH2); setH2();
+  })();
+
   function render(s) {
     if (!s) return;
     const real = s.mode === 'REAL';
-    $('#modePill').textContent = real ? 'REALE · SOLDI VERI' : 'SIMULAZIONE';
-    $('#modePill').className = 'mode ' + (real ? 'real' : 'sim');
     document.body.classList.toggle('is-real', real);
     $('#demoPill').classList.toggle('hidden', !(s.host && s.host.demo));
-    const lv = $('#live'); lv.classList.toggle('off', !s.live); lv.lastChild.textContent = s.live ? 'LIVE' : 'IN ATTESA';
+    $('#statusPill').dataset.off = '0';
     renderDash(s);
+    try { renderGB(s); } catch (err) { console.error('dashboard', err); }
     try { renderNow(s); } catch {}
     if (!pushInit) { pushInit = true; pushRefresh().catch(() => {}); }
     renderBoard(s);
@@ -1037,7 +1250,6 @@
       ${s.lastErr ? `<div class="mu" style="font-size:11px">Ultimo avviso: ${esc(s.lastErr)}</div>` : ''}`;
     // pulsante Avvia/Pausa
     const run = $('#runBtn'); run.classList.toggle('on', s.trading);
-    { const rp = $('#runPill'); if (rp) { rp.textContent = s.trading ? 'ATTIVO' : 'IN PAUSA'; rp.className = `mode st ${s.trading ? 'run-on' : 'run-off'}`; } }
     run.innerHTML = s.trading ? '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg><span>Pausa</span>' : '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>Avvia</span>';
     $('#navPh').textContent = s.user.address ? short(s.user.address).slice(0, 6) : 'Phantom';
   }

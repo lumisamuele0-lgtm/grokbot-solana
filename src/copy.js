@@ -284,6 +284,9 @@ class Copy {
     if (!s.copy) s.copy = { followed: [], cursors: {}, stats: {}, dropped: [], board: [], boardAt: 0 };
     for (const k of ['scores', 'missing', 'tstate']) if (!s.copy[k] || typeof s.copy[k] !== 'object') s.copy[k] = {};
     for (const k of ['skips', 'events', 'activity']) if (!Array.isArray(s.copy[k])) s.copy[k] = [];
+    // contatori della dashboard (solo conteggi reali): transazioni dei trader lette, acquisti controllati, copie saltate.
+    // Al primo avvio partono dal numero di copie e di motivi di salto già registrati (minimo certo), poi crescono a ogni lettura
+    { const c = s.copy; if (!c.scan || typeof c.scan !== 'object') c.scan = { txs: 0, buys: Object.values(c.stats || {}).reduce((a, x) => a + (x.copied || 0), 0) + c.skips.length, skipped: c.skips.length, since: Date.now() }; }
     if (!s.archiveTrading && (s.desk || s.feed)) s.archiveTrading = { desk: s.desk || null, feed: s.feed || null, at: Date.now() }; // lo storico SIM resta in st.books
   }
   followed() { return this.e.st.copy.followed || []; }
@@ -296,6 +299,7 @@ class Copy {
   skip(f, sw, reason, extra = {}) {
     const s = this.e.st.copy; const it = { t: Date.now(), wallet: f.wallet, user: f.username || shortAddr(f.wallet), mint: sw && sw.mint, symbol: (extra.symbol) || (sw && sw.mint ? shortAddr(sw.mint) : null), reason, lagSec: sw && sw.t ? Math.round((Date.now() - sw.t) / 1000) : null };
     s.skips.unshift(it); if (s.skips.length > 40) s.skips.length = 40;
+    if (s.scan) s.scan.skipped = (s.scan.skipped || 0) + 1;
     this.e.log('COPY', `non copio ${it.symbol || ''} di ${it.user}: ${reason}`);
     this.act('skip', `Non ho copiato ${it.user}${extra.symbol ? ` su ${tokLabel(extra.symbol, it.mint)}` : ''}: ${plainReason(reason)}`, { wallet: f.wallet, symbol: extra.symbol || null, mint: it.mint || null });
     return null;
@@ -666,7 +670,7 @@ class Copy {
       if (!tx && young) { this.retryAt = this.retryAt || {}; this.retryAt[f.wallet] = Date.now() + 1000; break; }
       cur[f.wallet] = s.signature; this._seen(f.wallet, s.signature);
       if (!tx || !signedBy(tx, f.wallet)) continue; // transazioni che citano soltanto il wallet: non sono sue operazioni
-      mine++;
+      mine++; if (this.e.st.copy.scan) this.e.st.copy.scan.txs++;
       const at = s.blockTime ? s.blockTime * 1000 : Date.now();
       this._tset(f.wallet, { lastTxAt: at });
       const sw = parseSwap(tx, f.wallet);
@@ -685,6 +689,7 @@ class Copy {
         this.act(isHeld ? 'leader-sell' : 'seen-sell', `${this.uname(f)} ha venduto ${pct >= 90 ? 'tutto' : `il ${pct}%`} del token ${shortAddr(sw.mint)}${isHeld ? (this.rules().exitWhenLeaderExits ? ': vendo anche io la stessa parte' : '') : ' che non avevo copiato: niente da fare'}`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
         await this._onLeaderSell(f, sw, now);
       } else if (sw.side === 'BUY') {
+        if (this.e.st.copy.scan) this.e.st.copy.scan.buys++;
         sw.seenAt = Date.now(); if (sw.t) this._lat('seen', (sw.seenAt - sw.t) / 1000);
         const amt = sw.solSpent > 0 ? `${fmtSol(sw.solSpent)} SOL` : sw.usdSpent > 0 ? `${sw.usdSpent.toFixed(2).replace('.', ',')} $` : null;
         this.act('seen-buy', `${this.uname(f)} ha comprato il token ${shortAddr(sw.mint)}${amt ? ` per ${amt}` : ''}: controllo se posso copiarlo`, { wallet: f.wallet, mint: sw.mint, sig: s.signature });
@@ -938,6 +943,7 @@ class Copy {
       eligible: this.board.filter((t) => t.eligible && t.eligible.ok).length,
       scored: this.board.filter((t) => t.stats).length,
       boardAt: this.boardAt, boardErr: this.boardErr,
+      scan: { ...(this.e.st.copy.scan || { txs: 0, buys: 0, skipped: 0 }) },
     };
   }
 
