@@ -17,7 +17,7 @@ if not exist node_modules (
   if errorlevel 1 ( echo Installazione non riuscita. & pause & exit /b 1 )
 )
 set OPEN_BROWSER=1
-node server.js
+node scripts/serve.js
 echo.
 echo Il bot si e' fermato.
 pause

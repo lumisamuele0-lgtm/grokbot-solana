@@ -4,12 +4,12 @@
 const path = require('path');
 const fs = require('fs');
 const QRCode = require('qrcode');
-const { createApp, lanUrls: lan } = require('./src/app');
-const { keepAliveUrl } = require('./src/hosting');
+const { createApp, lanUrls: lan } = require('../src/app');
+const { keepAliveUrl } = require('../src/hosting');
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
-const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
+const DATA = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 try { fs.mkdirSync(DATA, { recursive: true, mode: 0o700 }); fs.accessSync(DATA, fs.constants.W_OK); } catch { console.error(`ERRORE: la cartella dati ${DATA} non è scrivibile`); process.exit(1); }
 const ctx = createApp({ dataDir: DATA });
 const { app, engine } = ctx;

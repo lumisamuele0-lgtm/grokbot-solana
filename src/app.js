@@ -1,5 +1,5 @@
 'use strict';
-// Applicazione web (API + interfaccia) con tutte le protezioni. Separata da server.js per poterla testare (tests/security).
+// Applicazione web (API + interfaccia) con tutte le protezioni. Separata da scripts/serve.js per poterla testare (tests/security).
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
