@@ -1,14 +1,20 @@
-// Service worker: rende l'app installabile e veloce. I dati (API) vengono sempre dal bot, mai dalla cache.
-const C = 'grokbot-v44';
+// Service worker: shell installabile. Le API non passano mai dalla cache.
+// v45: rete prima della cache, così un guscio vecchio con la schermata PIN non resta sull'iPhone.
+const C = 'grokbot-v45';
 const SHELL = ['/', '/style.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== C).map((x) => caches.delete(x)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
-  e.respondWith(fetch(e.request).then((r) => { const cp = r.clone(); caches.open(C).then((c) => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
+  e.respondWith(fetch(e.request).then((r) => {
+    const cp = r.clone();
+    caches.open(C).then((c) => c.put(e.request, cp));
+    return r;
+  }).catch(() => caches.match(e.request)));
 });
-// notifiche push (copie, chiusure, stop-loss, prese di profitto): su iPhone servono l'app sulla schermata Home e iOS 16.4+
 self.addEventListener('push', (e) => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
   const title = d.title || 'GrokBot';

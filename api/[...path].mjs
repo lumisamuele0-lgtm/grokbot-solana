@@ -1,5 +1,4 @@
-// Funzioni su richiesta del hosting pubblicato. Il ciclo di copytrading ha bisogno di un processo sempre acceso:
-// qui non viene avviato, e POST /api/trading lo dice invece di fingere che le copie girino.
+// Published host API. Grok Bot sign-in is the only gate; this handler must return JSON, never the PIN page.
 import { createRequire } from 'node:module';
 import { getIdentity } from '../cursor/identity.js';
 
@@ -17,7 +16,7 @@ async function boot(stage) {
   await hydrate(dataDir, stage);
   const ctx = createApp({
     dataDir,
-    env: { ...process.env, DEMO_MODE: '1', TRUST_PROXY: '1' },
+    env: { ...process.env, DEMO_MODE: '1', TRUST_PROXY: '1', GROK_GATE: '1' },
   });
   const server = ctx.app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => {
@@ -38,17 +37,26 @@ function ready(stage) {
   return instances.get(key);
 }
 
+function json(status, body) {
+  return Response.json(body, { status, headers: { 'cache-control': 'private, no-store' } });
+}
+
 async function handle(request) {
-  const identity = await getIdentity(request);
-  if (!identity.verified) {
-    return Response.json({ error: 'Accesso richiesto', reason: identity.reason }, { status: 401, headers: { 'cache-control': 'private, no-store' } });
+  let identity;
+  try {
+    identity = await getIdentity(request);
+  } catch {
+    return json(401, { error: 'Accesso richiesto' });
   }
+  if (!identity.verified) return json(401, { error: 'Accesso richiesto', reason: identity.reason });
+
   let port;
   try {
     ({ port } = await ready(identity.stage === 'preview' ? 'preview' : 'production'));
   } catch {
-    return Response.json({ error: 'Archivio non disponibile' }, { status: 503, headers: { 'cache-control': 'no-store' } });
+    return json(503, { error: 'Archivio non disponibile' });
   }
+
   const url = new URL(request.url);
   const headers = new Headers(request.headers);
   headers.delete('x-grok-verified');
@@ -57,7 +65,13 @@ async function handle(request) {
   headers.set('x-forwarded-proto', 'https');
   const init = { method: request.method, headers, redirect: 'manual' };
   if (request.method !== 'GET' && request.method !== 'HEAD') init.body = await request.arrayBuffer();
-  const upstream = await fetch(`http://127.0.0.1:${port}${url.pathname}${url.search}`, init);
+
+  let upstream;
+  try {
+    upstream = await fetch(`http://127.0.0.1:${port}${url.pathname}${url.search}`, init);
+  } catch {
+    return json(503, { error: 'API non disponibile' });
+  }
   const { flush } = require('../src/persist');
   await flush();
   const out = new Headers(upstream.headers);

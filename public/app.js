@@ -36,7 +36,7 @@
   async function api(path, body, retry = true) {
     const r = await fetch(path, body === undefined ? { credentials: 'same-origin' } : { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-sb': '1', ...(csrf ? { 'x-csrf': csrf } : {}) }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401) { csrf = null; showLogin(); throw new Error(j.error || 'Accesso richiesto'); }
+    if (r.status === 401) { csrf = null; if (publishedHost) showHostError('Accesso Grok Bot richiesto. Ricarica la pagina.'); else showLogin(); throw new Error(j.error || 'Accesso richiesto'); }
     if (r.status === 403 && j.csrf && retry) { await refreshCsrf(); return api(path, body, false); }
     if (!r.ok) throw new Error(j.error || 'Errore ' + r.status);
     if (j && typeof j.csrf === 'string') csrf = j.csrf;
@@ -47,9 +47,31 @@
 
   // ---------- accesso
   let setupMode = false;
+  const publishedHost = /(^|\.)apps\.grok\.bot$/i.test(location.hostname);
+  function showHostError(msg) {
+    show('login');
+    $('#login').querySelector('.glass').classList.add('hidden');
+    $('#loginSub').textContent = msg;
+    $('#loginErr').textContent = '';
+  }
   async function boot() {
+    if (publishedHost) {
+      $('#login').querySelector('.glass').classList.add('hidden');
+      $('#loginSub').textContent = 'Apertura della dashboard…';
+      show('login');
+    }
     let st;
-    st = await refreshCsrf(); if (!st) { $('#loginErr').textContent = 'Server non raggiungibile'; show('login'); return; }
+    st = await refreshCsrf();
+    if (!st) {
+      if (publishedHost) { showHostError('Dashboard non raggiungibile. Ricarica la pagina.'); return; }
+      $('#loginErr').textContent = 'Server non raggiungibile'; show('login'); return;
+    }
+    if (publishedHost) {
+      if (!st.loggedIn) { showHostError('Accesso Grok Bot richiesto. Ricarica la pagina.'); return; }
+      $('#login').querySelector('.glass').classList.remove('hidden');
+      await start();
+      return;
+    }
     if (!st.loggedIn) return showLogin(st);
     await start();
   }
@@ -1543,7 +1565,9 @@
     });
   }
 
-  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('/sw.js').then((reg) => reg.update()).catch(() => {});
+  }
   boot();
 
   document.addEventListener('click', async (e) => {

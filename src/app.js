@@ -51,7 +51,7 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
   const FORCE_HTTPS = env.FORCE_HTTPS === '1';
   const IN_CONTAINER = env.IN_CONTAINER === '1';
   const ON_RAILWAY = !!(env.RAILWAY_ENVIRONMENT || env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_PUBLIC_DOMAIN || env.RAILWAY_PROJECT_ID);
-  const PUBLISHED = !!(env.CURSOR_APP_ID && String(env.CURSOR_APP_ID).trim());
+  const PUBLISHED = !!(env.CURSOR_APP_ID && String(env.CURSOR_APP_ID).trim()) || env.GROK_GATE === '1';
   const REPORT_KEY = String(env.REPORT_KEY || '').trim();
   // Hosting pubblicato: funzioni su richiesta, nessun processo sempre acceso per il ciclo di copytrading.
   const LOOP_HOSTED = !PUBLISHED;

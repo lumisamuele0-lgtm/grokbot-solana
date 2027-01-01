@@ -16,18 +16,18 @@ async function sql(text, params = []) {
     }
     return (await cache.grokPgPool.query(text, params)).rows;
   }
+  if (process.env.USE_PGLITE === '1') {
+    cache.grokPglite ??= startLocal().catch((error) => {
+      cache.grokPglite = undefined;
+      throw error;
+    });
+    return (await (await cache.grokPglite).query(text, params)).rows;
+  }
   const building = process.env.npm_lifecycle_event === 'build';
   if (published() && !building) {
     throw new Error('DATABASE_URL is not set: declare the database in cursor-app.json and publish again');
   }
-  if (process.env.USE_PGLITE !== '1') {
-    throw new Error('Nessun database configurato');
-  }
-  cache.grokPglite ??= startLocal().catch((error) => {
-    cache.grokPglite = undefined;
-    throw error;
-  });
-  return (await (await cache.grokPglite).query(text, params)).rows;
+  throw new Error('Nessun database configurato');
 }
 
 async function startLocal() {
