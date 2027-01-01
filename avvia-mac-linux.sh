@@ -12,4 +12,4 @@ if [ ! -d node_modules ]; then
 fi
 export OPEN_BROWSER=1
 # Su Mac 'caffeinate' impedisce lo stop del computer mentre il bot lavora
-if command -v caffeinate >/dev/null 2>&1; then caffeinate -i node server.js; else node server.js; fi
+if command -v caffeinate >/dev/null 2>&1; then caffeinate -i node scripts/serve.js; else node scripts/serve.js; fi

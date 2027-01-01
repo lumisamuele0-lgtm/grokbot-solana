@@ -15,6 +15,7 @@
 
   let S = null; // ultima istantanea
   let es = null;
+  let pollTimer = null;
   let sheetRefresh = null;
   let tab = 'home';
   const ICONS = {
@@ -35,7 +36,7 @@
   async function api(path, body, retry = true) {
     const r = await fetch(path, body === undefined ? { credentials: 'same-origin' } : { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-sb': '1', ...(csrf ? { 'x-csrf': csrf } : {}) }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401) { csrf = null; showLogin(); throw new Error(j.error || 'Accesso richiesto'); }
+    if (r.status === 401) { csrf = null; if (publishedHost) showHostError('Accesso Grok Bot richiesto. Ricarica la pagina.'); else showLogin(); throw new Error(j.error || 'Accesso richiesto'); }
     if (r.status === 403 && j.csrf && retry) { await refreshCsrf(); return api(path, body, false); }
     if (!r.ok) throw new Error(j.error || 'Errore ' + r.status);
     if (j && typeof j.csrf === 'string') csrf = j.csrf;
@@ -46,9 +47,31 @@
 
   // ---------- accesso
   let setupMode = false;
+  const publishedHost = /(^|\.)apps\.grok\.bot$/i.test(location.hostname);
+  function showHostError(msg) {
+    show('login');
+    $('#login').querySelector('.glass').classList.add('hidden');
+    $('#loginSub').textContent = msg;
+    $('#loginErr').textContent = '';
+  }
   async function boot() {
+    if (publishedHost) {
+      $('#login').querySelector('.glass').classList.add('hidden');
+      $('#loginSub').textContent = 'Apertura della dashboard…';
+      show('login');
+    }
     let st;
-    st = await refreshCsrf(); if (!st) { $('#loginErr').textContent = 'Server non raggiungibile'; show('login'); return; }
+    st = await refreshCsrf();
+    if (!st) {
+      if (publishedHost) { showHostError('Dashboard non raggiungibile. Ricarica la pagina.'); return; }
+      $('#loginErr').textContent = 'Server non raggiungibile'; show('login'); return;
+    }
+    if (publishedHost) {
+      if (!st.loggedIn) { showHostError('Accesso Grok Bot richiesto. Ricarica la pagina.'); return; }
+      $('#login').querySelector('.glass').classList.remove('hidden');
+      await start();
+      return;
+    }
     if (!st.loggedIn) return showLogin(st);
     await start();
   }
@@ -88,7 +111,11 @@
     es = new EventSource('/api/events');
     es.addEventListener('snap', (m) => { S = JSON.parse(m.data); render(S); if (sheetRefresh) sheetRefresh(); });
     es.addEventListener('ev', (m) => onEv(JSON.parse(m.data)));
-    es.onerror = () => { $('#statusPill').dataset.off = '1'; if (S) renderGB(S); fetch('/api/auth/status').then((r) => r.json()).then((st) => { if (!st.loggedIn) showLogin(st); }).catch(() => {}); };
+    es.onerror = () => {
+      $('#statusPill').dataset.off = '1'; if (S) renderGB(S);
+      fetch('/api/auth/status').then((r) => r.json()).then((st) => { if (!st.loggedIn) showLogin(st); }).catch(() => {});
+      if (!pollTimer) pollTimer = setInterval(() => { api('/api/state').then((s) => { S = s; render(S); }).catch(() => {}); }, 2000);
+    };
   }
 
   // ---------- setup: capitale di partenza
@@ -1210,6 +1237,12 @@
     const real = s.mode === 'REAL';
     document.body.classList.toggle('is-real', real);
     $('#demoPill').classList.toggle('hidden', !(s.host && s.host.demo));
+    const loopBox = $('#hostLoop');
+    if (loopBox) {
+      const blocked = !!(s.host && s.host.published && s.host.loop === false);
+      loopBox.classList.toggle('hidden', !blocked);
+      loopBox.textContent = blocked ? 'Questo hosting non tiene acceso un processo continuo: la dashboard e lo storico SIM restano, ma le copie non possono girare in background. Premere Avvia non avvia il ciclo.' : '';
+    }
     $('#statusPill').dataset.off = '0';
     renderDash(s);
     try { renderGB(s); } catch (err) { console.error('dashboard', err); }
@@ -1532,7 +1565,9 @@
     });
   }
 
-  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('/sw.js').then((reg) => reg.update()).catch(() => {});
+  }
   boot();
 
   document.addEventListener('click', async (e) => {

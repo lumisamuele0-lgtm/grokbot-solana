@@ -92,7 +92,12 @@ function readJson(file, def) {
   try { writeAtomic(file, seal(file, j)); } catch (e) { warn(`  cifratura di ${path.basename(file)} rinviata: ${e.message}`); } // migrazione dal chiaro
   return j;
 }
-function writeJson(file, obj) { writeAtomic(file, seal(file, obj)); }
+let persistHook = null;
+function setPersistHook(fn) { persistHook = typeof fn === 'function' ? fn : null; }
+function writeJson(file, obj) {
+  writeAtomic(file, seal(file, obj));
+  if (persistHook) persistHook(file, obj);
+}
 function isEncrypted(file) { try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return !!(j && j.sbenc); } catch { return false; } }
 function debounceWriter(file, getObj, ms = 1500) {
   let t = null;
@@ -103,4 +108,4 @@ function debounceWriter(file, getObj, ms = 1500) {
 function tokenKey(dir) { return keysFor(dir).tok; }
 function setWarn(fn) { warn = fn; }
 function _resetKeys() { keys.clear(); }
-module.exports = { readJson, writeJson, writeAtomic, debounceWriter, isEncrypted, tokenKey, IntegrityError, setWarn, _resetKeys, KEY_FILE };
+module.exports = { readJson, writeJson, writeAtomic, debounceWriter, isEncrypted, tokenKey, IntegrityError, setWarn, setPersistHook, _resetKeys, KEY_FILE };
