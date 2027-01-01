@@ -15,6 +15,7 @@
 
   let S = null; // ultima istantanea
   let es = null;
+  let pollTimer = null;
   let sheetRefresh = null;
   let tab = 'home';
   const ICONS = {
@@ -88,7 +89,11 @@
     es = new EventSource('/api/events');
     es.addEventListener('snap', (m) => { S = JSON.parse(m.data); render(S); if (sheetRefresh) sheetRefresh(); });
     es.addEventListener('ev', (m) => onEv(JSON.parse(m.data)));
-    es.onerror = () => { $('#statusPill').dataset.off = '1'; if (S) renderGB(S); fetch('/api/auth/status').then((r) => r.json()).then((st) => { if (!st.loggedIn) showLogin(st); }).catch(() => {}); };
+    es.onerror = () => {
+      $('#statusPill').dataset.off = '1'; if (S) renderGB(S);
+      fetch('/api/auth/status').then((r) => r.json()).then((st) => { if (!st.loggedIn) showLogin(st); }).catch(() => {});
+      if (!pollTimer) pollTimer = setInterval(() => { api('/api/state').then((s) => { S = s; render(S); }).catch(() => {}); }, 2000);
+    };
   }
 
   // ---------- setup: capitale di partenza
@@ -1210,6 +1215,12 @@
     const real = s.mode === 'REAL';
     document.body.classList.toggle('is-real', real);
     $('#demoPill').classList.toggle('hidden', !(s.host && s.host.demo));
+    const loopBox = $('#hostLoop');
+    if (loopBox) {
+      const blocked = !!(s.host && s.host.published && s.host.loop === false);
+      loopBox.classList.toggle('hidden', !blocked);
+      loopBox.textContent = blocked ? 'Questo hosting non tiene acceso un processo continuo: la dashboard e lo storico SIM restano, ma le copie non possono girare in background. Premere Avvia non avvia il ciclo.' : '';
+    }
     $('#statusPill').dataset.off = '0';
     renderDash(s);
     try { renderGB(s); } catch (err) { console.error('dashboard', err); }

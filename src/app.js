@@ -51,6 +51,10 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
   const FORCE_HTTPS = env.FORCE_HTTPS === '1';
   const IN_CONTAINER = env.IN_CONTAINER === '1';
   const ON_RAILWAY = !!(env.RAILWAY_ENVIRONMENT || env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_PUBLIC_DOMAIN || env.RAILWAY_PROJECT_ID);
+  const PUBLISHED = !!(env.CURSOR_APP_ID && String(env.CURSOR_APP_ID).trim());
+  const REPORT_KEY = String(env.REPORT_KEY || '').trim();
+  // Hosting pubblicato: funzioni su richiesta, nessun processo sempre acceso per il ciclo di copytrading.
+  const LOOP_HOSTED = !PUBLISHED;
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   try { fs.chmodSync(dataDir, 0o700); } catch { /* volume senza permessi POSIX */ }
   // hosting con disco temporaneo: il wallet cifrato può essere ripristinato da una variabile d'ambiente
@@ -81,7 +85,7 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
   app.disable('x-powered-by');
   app.disable('etag');
   // dietro il proxy di Railway (o con TRUST_PROXY=1) l'indirizzo vero del client è quello aggiunto dal proxy (1 salto)
-  app.set('trust proxy', env.TRUST_PROXY === '1' || ON_RAILWAY ? 1 : 'loopback');
+  app.set('trust proxy', env.TRUST_PROXY === '1' || ON_RAILWAY || PUBLISHED ? 1 : 'loopback');
   const httpsish = (req) => FORCE_HTTPS || req.secure;
 
   // intestazioni di sicurezza (come helmet)
@@ -159,7 +163,12 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
     if (req.headers['x-sb'] !== '1') return res.status(403).json({ error: 'Richiesta non valida' });
     const sfs = req.headers['sec-fetch-site']; if (sfs && !['same-origin', 'none'].includes(sfs)) return res.status(403).json({ error: 'Richiesta da un altro sito bloccata' });
     const origin = req.headers.origin;
-    if (origin) { let host = null; try { host = new URL(origin).host; } catch {} if (!host || host !== req.headers.host) return res.status(403).json({ error: 'Richiesta da un altro sito bloccata' }); }
+    if (origin) {
+      let host = null; try { host = new URL(origin).host; } catch {}
+      // Sul hosting pubblicato Host è l'indirizzo del provider e Origin è l'indirizzo pubblico della dashboard.
+      const publishedBrowser = PUBLISHED && (sfs === 'same-origin' || sfs === 'none');
+      if (!host || (host !== req.headers.host && !publishedBrowser)) return res.status(403).json({ error: 'Richiesta da un altro sito bloccata' });
+    }
     next();
   });
 
@@ -167,9 +176,18 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
   // chiave pubblica VAPID (non è un segreto: serve al browser per iscriversi)
   app.get('/api/push/public', (req, res) => res.json({ publicKey: push.publicKey() }));
   app.get('/api/research/status', (req, res) => res.json(engine.research.publicStatus()));
+  const ensureGrokSession = (req, res) => {
+    if (!PUBLISHED || req.headers['x-grok-verified'] !== '1') return cookieOf(req);
+    let tok = cookieOf(req);
+    if (auth.check(tok)) return tok;
+    if (!auth.isSetup()) auth.setup(String(100000 + crypto.randomInt(900000)));
+    tok = auth.newSession();
+    setCookie(req, res, tok);
+    return tok;
+  };
   app.get('/api/auth/status', (req, res) => {
-    const tok = cookieOf(req); const ok = auth.check(tok);
-    res.json({ setup: auth.isSetup(), loggedIn: ok, canSetup: !auth.isSetup(), needsToken: !auth.isSetup() && !isLocal(req), demo: DEMO, ...(ok ? { csrf: auth.csrf(tok) } : {}) });
+    const tok = ensureGrokSession(req, res); const ok = auth.check(tok);
+    res.json({ setup: auth.isSetup() || PUBLISHED, loggedIn: ok, canSetup: !auth.isSetup() && !PUBLISHED, needsToken: !auth.isSetup() && !PUBLISHED && !isLocal(req), demo: DEMO || PUBLISHED, grok: PUBLISHED, ...(ok ? { csrf: auth.csrf(tok) } : {}) });
   });
   app.post('/api/auth/setup', wrap(async (req, res) => {
     if (!isLocal(req)) {
@@ -201,15 +219,17 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
     if (h.bad.length >= REP.BAD || repGlobalBad.length >= REP.GLOBAL_BAD) return repDeny(res, 429, 'Troppi tentativi con una chiave errata: riprova più tardi', REP.WINDOW - (now - (h.bad[0] || now)));
     if (h.ok.length >= REP.OK) return repDeny(res, 429, 'Troppe richieste: massimo 30 ogni 10 minuti', REP.WINDOW - (now - h.ok[0]));
     const m = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || ''));
-    if (!m || !auth.verifyReport(m[1], now)) { if (m) { h.bad.push(now); repGlobalBad.push(now); } res.setHeader('WWW-Authenticate', 'Bearer'); return repDeny(res, 401, 'Chiave resoconto mancante o non valida'); }
+    const presented = m ? m[1] : '';
+    const envOk = REPORT_KEY !== '' && presented.length === REPORT_KEY.length && crypto.timingSafeEqual(Buffer.from(presented), Buffer.from(REPORT_KEY));
+    if (!m || !(envOk || auth.verifyReport(presented, now))) { if (m) { h.bad.push(now); repGlobalBad.push(now); } res.setHeader('WWW-Authenticate', 'Bearer'); return repDeny(res, 401, 'Chiave resoconto mancante o non valida'); }
     h.ok.push(now);
-    try { res.setHeader('Cache-Control', 'no-store'); return res.json({ ok: true, ...engine.report(now) }); }
+    try { res.setHeader('Cache-Control', 'no-store'); return res.json({ ok: true, ...engine.report(now), loop: LOOP_HOSTED, persistent: PERSISTENT }); }
     catch { return repDeny(res, 500, 'Resoconto non disponibile'); }
   });
 
   // da qui in poi: sessione valida (con rotazione del token) e, per i POST, token CSRF legato alla sessione
   app.use('/api', (req, res, next) => {
-    const tok = cookieOf(req);
+    const tok = ensureGrokSession(req, res);
     if (!auth.check(tok)) return res.status(401).json({ error: 'Accesso richiesto' });
     if (req.method === 'POST' && !auth.checkCsrf(tok, req.headers['x-csrf'])) return res.status(403).json({ error: 'Sessione da aggiornare (CSRF): ricarica la pagina', csrf: true });
     const nt = auth.touch(tok); if (nt) { setCookie(req, res, nt); res.setHeader('X-Session-Rotated', '1'); }
@@ -218,15 +238,15 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
   // Modalità DEMO: solo simulazione, nessun wallet o fondo reale su questo server
   const DEMO_BLOCK = ['/wallet/create', '/wallet/unlock', '/wallet/export', '/wallet/backup', '/deposit/build', '/deposit/confirm', '/withdraw-address'];
   app.use('/api', (req, res, next) => {
-    if (!DEMO || req.method !== 'POST') return next();
+    if (!(DEMO || PUBLISHED) || req.method !== 'POST') return next();
     if (DEMO_BLOCK.includes(req.path) || (req.path === '/mode' && req.body.mode === 'REAL') || (req.path === '/withdraw' && engine.cfg.mode === 'REAL')) return res.status(403).json({ error: 'Questa è una DEMO temporanea: solo simulazione, niente fondi reali. Per il trading reale usa la tua installazione.' });
     if (req.path === '/config' && req.body && 'rpcUrl' in req.body) delete req.body.rpcUrl;
     next();
   });
 
   const RAILWAY_VOL = env.RAILWAY_VOLUME_MOUNT_PATH ? path.resolve(env.RAILWAY_VOLUME_MOUNT_PATH) : null;
-  const PERSISTENT = env.DATA_PERSISTENT === '1' || !IN_CONTAINER || (RAILWAY_VOL !== null && RAILWAY_VOL === path.resolve(dataDir));
-  const hostInfo = () => ({ demo: DEMO, persistent: PERSISTENT, container: IN_CONTAINER });
+  const PERSISTENT = PUBLISHED || env.DATA_PERSISTENT === '1' || !IN_CONTAINER || (RAILWAY_VOL !== null && RAILWAY_VOL === path.resolve(dataDir));
+  const hostInfo = () => ({ demo: DEMO || PUBLISHED, persistent: PERSISTENT, container: IN_CONTAINER, published: PUBLISHED, loop: LOOP_HOSTED, realLocked: PUBLISHED });
   // gestione della chiave resoconto (solo con la sessione del PIN): stato, nuova chiave (mostrata UNA volta), revoca
   app.get('/api/report-key', (req, res) => res.json(auth.reportStatus()));
   // notifiche push: stato, iscrizione di questo dispositivo, preferenze, prova (sessione + CSRF come tutti i POST)
@@ -260,8 +280,14 @@ function createApp({ dataDir, env = process.env, engineOpts = {}, logger = conso
     res.json(m ? (engine.market.candles[m] || []).slice(-180) : []);
   });
   app.post('/api/config', wrap(async (req) => { engine.setConfig(req.body || {}); }));
-  app.post('/api/trading', wrap(async (req) => { engine.setTrading(!!req.body.on); }));
-  app.post('/api/mode', wrap(async (req) => { await engine.setMode(req.body.mode === 'REAL' ? 'REAL' : 'SIM', typeof req.body.confirm === 'string' ? req.body.confirm.slice(0, 64) : undefined); }));
+  app.post('/api/trading', wrap(async (req) => {
+    if (PUBLISHED && req.body.on) throw new Bad('Questo hosting non tiene acceso un processo continuo: il copytrading SIM non può girare in background qui.');
+    engine.setTrading(!!req.body.on);
+  }));
+  app.post('/api/mode', wrap(async (req) => {
+    if (PUBLISHED && req.body.mode === 'REAL') throw new Bad('Su questo hosting resta solo la simulazione: il trading reale è spento.');
+    await engine.setMode(req.body.mode === 'REAL' ? 'REAL' : 'SIM', typeof req.body.confirm === 'string' ? req.body.confirm.slice(0, 64) : undefined);
+  }));
   app.post('/api/reset-sim', wrap(async () => { engine.resetSim(); }));
   app.post('/api/rearm', wrap(async () => { engine.rearm(); }));
   app.post('/api/copy/follow', wrap(async (req) => { const w = V.str(req.body.wallet || req.body.id, { min: 32, max: 44, re: /^[1-9A-HJ-NP-Za-km-z]+$/, name: 'Wallet' }); return engine.copy.follow(w); }));
